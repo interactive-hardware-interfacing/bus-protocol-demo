@@ -1,0 +1,20 @@
+{
+  "about": "Commands run both through the firmware (on tests/busworld.py) and through the page's simulator (js/bus.js); the captures must match tick for tick. `world` is the wiring.",
+  "cases": [
+    { "name": "UART 8N1 loopback", "world": {}, "cmds": ["UART 48 69"] },
+    { "name": "UART 7E2 loopback", "world": {}, "cmds": ["UARTCFG 7 E 2", "UART 41 7a"] },
+    { "name": "UART 8O1, no jumper", "world": { "uart_loop": false }, "cmds": ["UARTCFG 8 O 1", "UART 55"] },
+    { "name": "I2C write to the sensor", "world": {}, "cmds": ["I2CW 48 01 60 a0"] },
+    { "name": "I2C read the temperature register", "world": {}, "cmds": ["I2CR 48 2 00"] },
+    { "name": "I2C write a register, read it back", "world": {}, "cmds": ["I2CW 48 02 12 34", "I2CR 48 2 02"] },
+    { "name": "I2C wrong address: NACK", "world": {}, "cmds": ["I2CR 49 2"] },
+    { "name": "I2C on the internal pull-ups only", "world": { "pullups": false }, "cmds": ["I2CR 48 2 00"] },
+    { "name": "I2C with no pull-ups", "world": { "pullups": false }, "cmds": ["PULLUPS 0", "I2CR 48 1"] },
+    { "name": "SPI flash ID, mode 0", "world": {}, "cmds": ["SPI 0 9f 00 00 00"] },
+    { "name": "SPI flash ID, mode 1 (the chip does not do mode 1)", "world": {}, "cmds": ["SPI 1 9f 00 00 00"] },
+    { "name": "SPI flash ID, mode 2 (nor mode 2)", "world": {}, "cmds": ["SPI 2 9f 00 00 00"] },
+    { "name": "SPI flash ID, mode 3", "world": {}, "cmds": ["SPI 3 9f 00 00 00"] },
+    { "name": "SPI loopback jumper", "world": { "spi_dev": "loopback" }, "cmds": ["SPI 0 12 34"] },
+    { "name": "SPI with nothing on MISO", "world": { "spi_dev": "none" }, "cmds": ["SPI 3 05 00"] }
+  ]
+}

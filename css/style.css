@@ -1,0 +1,283 @@
+/* ============================================================================
+   Demo stylesheet — Interactive Hardware Interfacing
+   ----------------------------------------------------------------------------
+   Part 1 is the shared base: tokens and components every demo page uses. It
+   follows the org style guide (style_guide.md in the hub repo): grayscale
+   structure, four accents with one meaning each, mono for labels and values,
+   sans for sentences. Copy Part 1 into another demo unchanged; put anything
+   that only that demo needs in Part 2.
+
+     cyan     the Wireless communication track (lead accent on these demos)
+     yellow   the Electronics lab track / numbers inside a terminal
+     magenta  the live terminal (the serial log)
+     green    works now: connected, ok, demo mode
+
+   The greys carry a blue tint (taken from the LED I–V Lab's dark theme)
+   rather than the landing page's neutral near-black, so a demo reads as a
+   workbench page and the landing page reads as a cover.
+   ============================================================================ */
+
+/* ---- Part 1: shared base --------------------------------------------------- */
+
+:root {
+  --bg:          #0e1218;
+  --bg-2:        #141a22;
+  --card:        #171e28;
+  --card-hover:  #1c2430;
+  --line:        #273040;
+  --line-strong: #36425a;
+  --text:        #e8ebf0;
+  --muted:       #9aa3b2;
+  --faint:       #6b7483;
+
+  --cyan:    #22d3ee;
+  --magenta: #f472b6;
+  --green:   #4ade80;
+  --yellow:  #facc15;
+  --cyan-dim:    rgba(34, 211, 238, .12);
+  --magenta-dim: rgba(244, 114, 182, .12);
+  --green-dim:   rgba(74, 222, 128, .12);
+  --yellow-dim:  rgba(250, 204, 21, .12);
+
+  /* track accent: wireless demos are cyan; a lab tool would set --accent: var(--yellow) */
+  --accent:      var(--cyan);
+  --accent-dim:  var(--cyan-dim);
+  --accent-ink:  #04141a;            /* text on an accent-filled button */
+
+  /* names the page scripts read with getComputedStyle (canvas drawing) */
+  --ok:    var(--green);
+  --warn:  var(--yellow);
+  --err:   #f87171;
+  --grid:  var(--line);
+  --ink:   var(--text);
+  --panel: var(--card);
+  --border: var(--line);
+
+  --sans: "Atkinson Hyperlegible", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --mono: "Spline Sans Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --max: 1080px;
+  --radius: 12px;
+  --radius-sm: 9px;
+}
+
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body {
+  margin: 0; background: var(--bg); color: var(--text);
+  font-family: var(--sans); font-size: 16px; line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+}
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+code, pre, .mono { font-family: var(--mono); }
+code { font-size: .88em; color: var(--text); background: var(--bg-2); border: 1px solid var(--line); padding: 1px 6px; border-radius: 5px; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+::selection { background: var(--accent-dim); }
+.wrap { max-width: var(--max); margin: 0 auto; padding: 0 24px 56px; }
+
+/* header: eyebrow (mono, accent), title, lede, then the tab row */
+header { position: relative; padding: 34px 0 0; }
+header::before {
+  content: ""; position: absolute; inset: -40px -24px 0; z-index: -1; pointer-events: none;
+  background-image: linear-gradient(var(--line) 1px, transparent 1px), linear-gradient(90deg, var(--line) 1px, transparent 1px);
+  background-size: 48px 48px; opacity: .22;
+  mask-image: radial-gradient(ellipse at 20% 30%, #000 10%, transparent 70%);
+  -webkit-mask-image: radial-gradient(ellipse at 20% 30%, #000 10%, transparent 70%);
+}
+.eyebrow { font-family: var(--mono); font-size: 12px; letter-spacing: .12em; text-transform: uppercase; color: var(--accent); margin: 0 0 10px; }
+.eyebrow a { color: inherit; }
+header h1 { font-size: clamp(28px, 3.6vw, 40px); line-height: 1.1; margin: 0 0 8px; letter-spacing: -.015em; }
+header .tag { color: var(--muted); margin: 0 0 18px; font-size: 17px; max-width: 40em; }
+nav { display: flex; gap: 2px 20px; flex-wrap: wrap; align-items: center; border-bottom: 1px solid var(--line); margin-bottom: 22px; font-size: 15px; }
+nav a { color: var(--muted); padding: 10px 2px; border-bottom: 2px solid transparent; margin-bottom: -1px; }
+nav a:hover { color: var(--text); text-decoration: none; }
+nav a[data-view][aria-current="page"] { color: var(--text); border-bottom-color: var(--accent); font-weight: 700; }
+nav .navsep { width: 1px; height: 16px; background: var(--line-strong); margin: 0 2px; }
+
+/* controls */
+button {
+  display: inline-flex; align-items: center; gap: 8px;
+  font: inherit; font-size: 15px; font-weight: 700; padding: 9px 16px;
+  border-radius: var(--radius-sm); border: 1px solid var(--line-strong);
+  background: var(--card); color: var(--text); cursor: pointer;
+  transition: transform .12s ease, border-color .12s ease, background .12s ease;
+}
+button:hover:not(:disabled) { transform: translateY(-1px); border-color: var(--faint); background: var(--card-hover); }
+button:disabled { opacity: .45; cursor: default; }
+button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+button.primary:hover:not(:disabled) { filter: brightness(1.12); border-color: var(--accent); background: var(--accent); }
+button.small { padding: 6px 12px; font-size: 14px; }
+input[type=range] { accent-color: var(--accent); }
+input[type=checkbox] { accent-color: var(--accent); width: 15px; height: 15px; }
+input[type=text], input[type=number], input:not([type]), select {
+  font: inherit; padding: 7px 10px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm);
+  background: var(--bg-2); color: var(--text);
+}
+.inline { display: inline-flex; align-items: center; gap: 7px; font-size: 15px; color: var(--muted); }
+.bar { display: flex; gap: 10px 12px; flex-wrap: wrap; align-items: center; margin-bottom: 16px; }
+
+/* chips: dim fill, full accent text, no border (style guide) */
+.chip, #mode { display: inline-flex; align-items: center; font-family: var(--mono); font-size: 12px; font-weight: 600; letter-spacing: .04em; padding: 4px 10px; border-radius: 999px; background: var(--accent-dim); color: var(--accent); }
+#status { margin-left: auto; font-family: var(--mono); font-size: 13px; color: var(--muted); }
+#status.ok { color: var(--green); }
+#status.ok::before { content: "●"; margin-right: 6px; }
+
+.note { background: var(--yellow-dim); border: 1px solid transparent; border-radius: var(--radius-sm); padding: 10px 14px; margin: 10px 0; font-size: 15px; color: var(--text); }
+.note strong { color: var(--yellow); }
+
+/* panels: one step lighter than the page, 1px border, no shadow */
+.panel { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px 18px; }
+.panel h2 { font-family: var(--mono); font-size: 12px; font-weight: 600; letter-spacing: .12em; text-transform: uppercase; color: var(--faint); margin: 0 0 12px; }
+.grid2 { display: grid; grid-template-columns: 2fr 1fr; gap: 16px; margin-top: 16px; }
+@media (max-width: 760px) { .grid2 { grid-template-columns: 1fr; } }
+canvas { width: 100%; display: block; background: var(--bg-2); border: 1px solid var(--line); border-radius: var(--radius-sm); }
+
+/* the serial log is the terminal: magenta, by the style guide */
+.termpanel { background: #07090c; border: 1px solid var(--line-strong); border-radius: var(--radius); overflow: hidden; margin-top: 16px;
+  box-shadow: 0 0 0 1px rgba(244,114,182,.08), 0 30px 60px -30px rgba(244,114,182,.35); }
+.termbar { display: flex; align-items: center; justify-content: space-between; padding: 9px 14px; border-bottom: 1px solid var(--line); font-family: var(--mono); font-size: 12px; color: var(--faint); }
+.termbar .dots { display: flex; gap: 6px; }
+.termbar .dots i { width: 10px; height: 10px; border-radius: 50%; background: var(--line-strong); display: block; }
+.termbar .dots i:first-child { background: var(--magenta); }
+#log { font-family: var(--mono); font-size: 13px; line-height: 1.6; color: #cbd3de; padding: 12px 16px; height: 160px; overflow: auto; white-space: pre-wrap; word-break: break-word; }
+.logbar { display: flex; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--line); }
+.logbar input { flex: 1; font-family: var(--mono); font-size: 13px; background: #0b0e13; }
+.logbar input::placeholder { color: var(--faint); }
+.logbar button { font-family: var(--mono); font-weight: 600; }
+
+/* doc views (Hardware / Firmware / About) */
+section.view { margin-top: 4px; }
+section.view[hidden], #instrument[hidden] { display: none; }
+.viewhead { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px; border-bottom: 1px solid var(--line); padding-bottom: 10px; margin-bottom: 18px; }
+.viewhead h2 { font-size: 22px; margin: 0; letter-spacing: -.01em; }
+.viewhead .lede { margin: 0; color: var(--muted); flex: 1 1 auto; }
+.viewhead button { margin-left: auto; }
+section.view h3 { font-family: var(--mono); font-size: 12px; font-weight: 600; letter-spacing: .12em; text-transform: uppercase; color: var(--faint); margin: 26px 0 10px; }
+section.view p, section.view li { color: var(--text); }
+section.view .tag { color: var(--muted); font-size: 15px; }
+section.view ul { padding-left: 20px; } section.view li { margin: 5px 0; }
+table { border-collapse: collapse; width: 100%; font-size: 15px; margin: 8px 0 12px; }
+th, td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-family: var(--mono); font-size: 12px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--faint); }
+td:first-child { color: var(--text); font-weight: 700; }
+.wiringfig { margin: 14px 0; border: 1px solid var(--line); border-radius: var(--radius); padding: 12px; background: var(--card); }
+.wiringfig svg { width: 100%; height: auto; }
+
+.steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; margin: 16px 0; counter-reset: step; }
+.step { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px 18px; }
+.step > b { display: block; margin-bottom: 6px; font-size: 16px; }
+.step p { margin: 0; color: var(--muted); font-size: 15px; }
+details { margin-top: 22px; } summary { cursor: pointer; color: var(--accent); font-weight: 700; }
+summary:hover { text-decoration: underline; }
+
+footer { margin-top: 48px; padding-top: 18px; border-top: 1px solid var(--line); color: var(--faint); font-size: 14px; }
+footer a { color: var(--muted); } footer a:hover { color: var(--accent); }
+
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } html { scroll-behavior: auto; } }
+@media (max-width: 600px) { .wrap { padding: 0 16px 48px; } header h1 { font-size: 26px; } nav { gap: 2px 14px; } }
+
+/* presenter mode: body.presenter — big, quiet, for the projector.
+   Mark elements with data-presenter="hide" to drop them and data-presenter="hero"
+   to enlarge them. Everything keeps running; this is CSS only. */
+body.presenter { font-size: 19px; }
+body.presenter .wrap { max-width: none; padding: 0 32px 24px; }
+body.presenter [data-presenter="hide"], body.presenter header .tag, body.presenter header .eyebrow,
+body.presenter nav a:not([data-view=""]), body.presenter nav .navsep, body.presenter footer { display: none !important; }
+body.presenter header { padding-top: 14px; }
+body.presenter header::before { display: none; }
+body.presenter header h1 { font-size: 30px; margin-bottom: 4px; }
+body.presenter nav { margin-bottom: 12px; border-bottom: 0; }
+body.presenter nav a[data-view=""] { pointer-events: none; border-bottom-color: transparent; padding: 4px 0; }
+body.presenter .bar { margin-bottom: 10px; }
+body.presenter .stats .n { font-size: 56px; }
+body.presenter .stats .k { font-size: 14px; }
+body.presenter .panel h2 { font-size: 14px; }
+body.presenter [data-presenter="hero"] canvas { height: min(52vh, 560px) !important; }
+body.presenter button.small { font-size: 16px; }
+#presenter[aria-pressed="true"] { background: var(--yellow); border-color: var(--yellow); color: #1a1500; }
+
+/* data logging panel */
+.logpanel { margin-top: 16px; }
+.logrow { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; }
+.logrow .markgroup { display: inline-flex; gap: 6px; margin-left: auto; }
+.logrow .markgroup input { width: 180px; }
+.recstatus { color: var(--muted); font-family: var(--mono); font-size: 13px; flex: 1 1 200px; }
+.recstatus.on { color: var(--magenta); }
+.recstatus.on::before { content: "●"; margin-right: 6px; animation: blink 1s steps(2) infinite; }
+@keyframes blink { to { opacity: .25; } }
+.recstatus.full { color: var(--yellow); }
+#recStart.on { background: var(--magenta); border-color: var(--magenta); color: #1a0710; }
+.logfiles { color: var(--faint); font-size: 13px; margin: 8px 0 0; }
+
+/* ---- Part 2: bus-protocol-demo ------------------------------------------- */
+
+.mono { font-family: var(--mono); }
+.hint { color: var(--muted); font-size: 14px; margin: 8px 0 0; }
+
+/* bus picker and speed */
+.busrow { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; margin: 4px 0 0; }
+.seg { display: inline-flex; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); overflow: hidden; }
+.segbtn { border: 0; border-radius: 0; padding: 9px 22px; font-family: var(--mono); font-size: 15px; background: var(--card); }
+.segbtn + .segbtn { border-left: 1px solid var(--line-strong); }
+.segbtn[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); }
+.segbtn:hover:not(:disabled) { transform: none; }
+#rate { width: 180px; }
+.rateout { color: var(--yellow); font-size: 14px; min-width: 7em; }
+
+/* forms */
+.formrow { display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center; margin: 0 0 10px; }
+.formrow > label:first-child { font-family: var(--mono); font-size: 12px; color: var(--muted); min-width: 64px; letter-spacing: .04em; }
+#uMsg, #iData, #sData { flex: 1 1 180px; font-family: var(--mono); }
+.hexin { width: 72px; font-family: var(--mono); text-align: center; }
+#iN { width: 64px; font-family: var(--mono); }
+.hexin.bad, #uMsg.bad, #iData.bad, #sData.bad { outline: 2px solid var(--err); }
+.sendrow { margin: 14px 0 0; }
+.panel h2.sub { margin-top: 18px; }
+#simWiring .inline { margin: 4px 14px 4px 0; }
+#uBaud { width: 100%; margin: 8px 0 2px; }
+.sendgrid { grid-template-columns: 3fr 2fr; }
+.lowergrid { grid-template-columns: 3fr 2fr; }
+@media (max-width: 760px) { .sendgrid, .lowergrid { grid-template-columns: 1fr; } }
+
+/* timing diagram */
+.diagpanel { margin-top: 16px; }
+.diaghead { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-bottom: 8px; }
+.diaghead h2 { margin: 0; }
+.diaghead .zoom { margin-left: auto; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px; }
+.legend span { font-family: var(--mono); font-size: 11px; padding: 2px 8px; border-radius: 999px; }
+.scroller { overflow-x: auto; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--bg-2); }
+.scroller canvas { border: 0; border-radius: 0; background: transparent; width: auto; }
+body.presenter .scroller canvas { height: auto !important; }
+
+/* stat tiles (as in rssi-demo) */
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-top: 16px; }
+.stats > div { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 14px; }
+.stats .n { font-family: var(--mono); font-size: 24px; font-weight: 600; color: var(--yellow); line-height: 1.1; }
+.stats .k { font-family: var(--mono); font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--faint); margin-top: 4px; }
+
+/* decoded table */
+.lowergrid { margin-top: 16px; }
+.tablewrap { max-height: 320px; overflow: auto; margin-bottom: 10px; }
+#fields { font-family: var(--mono); font-size: 13px; margin: 0; }
+#fields td { padding: 4px 8px; font-weight: 400; }
+#fields td:first-child { color: var(--faint); }
+#fields tr.k-error td, #fields tr.k-nack td { color: var(--err); }
+#fields tr.k-ack td:nth-child(3) { color: var(--green); }
+#fields tr.k-start td:nth-child(3), #fields tr.k-stopcond td:nth-child(3), #fields tr.k-restart td:nth-child(3) { color: var(--yellow); }
+#fields tr.k-byte td:nth-child(4), #fields tr.k-addr td:nth-child(4) { color: var(--accent); }
+.explain p { margin: 0 0 10px; font-size: 15px; }
+.explain b { color: var(--text); }
+
+/* firmware tab */
+.fwpanel { margin-top: 10px; }
+.fwrow { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; margin-bottom: 10px; }
+.fwstatus { font-family: var(--mono); font-size: 13px; color: var(--muted); }
+.fwstatus.ok { color: var(--green); } .fwstatus.warn { color: var(--yellow); }
+progress { width: 100%; accent-color: var(--accent); }
+.fwlog { font-family: var(--mono); font-size: 12px; line-height: 1.5; background: #07090c; border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 10px 12px; height: 180px; overflow: auto; white-space: pre-wrap; }
+.fwlog .ok { color: var(--green); } .fwlog .warn { color: var(--yellow); } .fwlog .dim { color: var(--faint); }
+
+/* the hidden attribute always wins over a display rule */
+[hidden] { display: none !important; }
+#stRealK { text-transform: none; letter-spacing: .04em; } /* keeps µs from turning into MS */

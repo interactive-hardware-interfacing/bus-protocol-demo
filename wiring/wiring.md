@@ -1,0 +1,62 @@
+# Wiring — bus-protocol-demo
+
+Source of truth for the page's wiring table. One Seeed XIAO ESP32-C3 on USB, jumper wires, and
+optionally an I²C sensor and an SPI flash chip. Everything is 3.3 V.
+
+## Pin names
+
+| This doc says | Printed on the board | ESP32-C3 GPIO | Used for |
+|---|---|---|---|
+| D3 | D3 / A3 | GPIO5 | SPI CS |
+| D4 | D4 / SDA | GPIO6 | I²C SDA |
+| D5 | D5 / SCL | GPIO7 | I²C SCL |
+| D6 | D6 / TX | GPIO21 | UART TX |
+| D7 | D7 / RX | GPIO20 | UART RX |
+| D8 | D8 / SCK | GPIO8 | SPI SCK (strapping pin) |
+| D9 | D9 / MISO | GPIO9 | SPI MISO (strapping pin, BOOT button) |
+| D10 | D10 / MOSI | GPIO10 | SPI MOSI |
+
+D8 and D9 are sampled at reset to choose the boot mode. A device that holds D9 low while the
+board resets puts it in its bootloader: unplug MISO, press reset, plug it back.
+
+## Minimum: two jumpers
+
+| From | To | For |
+|---|---|---|
+| D6 | D7 | UART loopback: RX reads what TX sends |
+| D10 | D9 | SPI loopback: MISO reads what MOSI sends |
+
+I²C needs no jumper to try: with nothing attached every address gets a NACK, which is a lesson
+in itself.
+
+## I²C sensor
+
+| Sensor pin | XIAO pin |
+|---|---|
+| VCC | 3V3 |
+| GND | GND |
+| SDA | D4, and 4.7 kΩ to 3V3 |
+| SCL | D5, and 4.7 kΩ to 3V3 |
+
+Many breakouts already carry the pull-ups. The chip's internal pull-ups (about 45 kΩ) are enough
+at the demo's slow speed but not for **Scan the bus**, which runs at 100 kHz. A TMP102 at 0x48
+matches the simulator; with anything else, scan first and use its address.
+
+## SPI flash (W25Q-series, 3.3 V)
+
+| Flash pin | XIAO pin |
+|---|---|
+| VCC | 3V3 |
+| GND | GND |
+| CLK | D8 |
+| DI | D10 |
+| DO | D9 |
+| /CS | D3 |
+| /WP, /HOLD | 3V3 |
+
+Remove the D10–D9 loopback jumper first.
+
+## Optional: LEDs on the lines
+
+An LED and 1 kΩ resistor from any line to GND shows its level as the bits go by at 50 bits a
+second. On the I²C lines this loads the pull-ups: use 10 kΩ with a bright LED, or skip SDA/SCL.

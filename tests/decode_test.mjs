@@ -1,0 +1,74 @@
+// Encoders against decoders, under node: every bus, every format and mode, and the faults the
+// page lets students cause. Run: node tests/decode_test.mjs
+import * as B from '../js/bus.js';
+
+let fails = 0, n = 0;
+const check = (ok, what) => { n++; if (!ok) { fails++; console.log('  FAIL  ' + what); } else console.log('  ok    ' + what); };
+const W = (o) => new B.SimWires(o);
+
+console.log('## UART');
+for (const bits of [5, 6, 7, 8]) for (const parity of ['N', 'E', 'O']) for (const stop of [1, 2]) {
+  const cfg = { bits, parity, stop }, data = [0x15, 0x0a, 0x1f].map((b) => b & ((1 << bits) - 1));
+  const cap = B.simUART(data, cfg, W());
+  const [, rx] = B.unpack(cap.s, 2), d = B.decodeUART(rx, { ...cfg });
+  check(d.bytes.map((b) => b.value).join() === data.join() && d.bytes.every((b) => b.parityOk && b.framingOk), `${bits}${parity}${stop}: round trip`);
+}
+{
+  const cap = B.simUART([0x48, 0x69], { bits: 8, parity: 'N', stop: 1 }, W()), [, rx] = B.unpack(cap.s, 2);
+  const fast = B.decodeUART(rx, { tpb: 3 }), slow = B.decodeUART(rx, { tpb: 6 });
+  check(fast.bytes.map((b) => b.value).join() !== '72,105' && slow.bytes.map((b) => b.value).join() !== '72,105', 'receiver at the wrong baud rate reads the wrong bytes');
+  check(slow.bytes.some((b) => !b.framingOk) || fast.bytes.some((b) => !b.framingOk), 'and flags a framing error');
+  check(B.decodeUART(rx, { tpb: 4.12 }).bytes.map((b) => b.value).join() === '72,105', '3 % off still works (sampling mid-bit)');
+  const e = B.simUART([0x48], { bits: 8, parity: 'E', stop: 1 }, W()), [, re] = B.unpack(e.s, 2);
+  check(B.decodeUART(re, { parity: 'O' }).bytes[0].parityOk === false, 'odd-parity receiver flags even-parity data');
+  const g = B.simUART([0x48, 0x69, 0x21, 0x3f], { bits: 8, parity: 'E', stop: 1 }, W({ glitch: true })), [, rg] = B.unpack(g.s, 2);
+  const dg = B.decodeUART(rg, { parity: 'E' });
+  check(dg.bytes.some((b) => !b.parityOk || !b.framingOk) || dg.fields.some((f) => f.kind === 'error') || dg.bytes.map((b) => b.value).join() !== '72,105,33,63', 'a glitch shows up as an error or a wrong byte');
+  const nl = B.simUART([0x48], { bits: 8, parity: 'N', stop: 1 }, W({ uartLoop: false })), [tx, rxn] = B.unpack(nl.s, 2);
+  check(B.decodeUART(rxn).bytes.length === 0 && B.decodeUART(tx).bytes[0].value === 0x48, 'no jumper: nothing on RX, the byte is still on TX');
+}
+
+console.log('\n## I2C');
+{
+  const w = W();
+  const cw = B.simI2CWrite(0x48, [0x01, 0x60, 0xa0], w), [scl, sda] = B.unpack(cw.s, 2), d = B.decodeI2C(scl, sda);
+  check(d.frames.length === 1 && d.frames[0].addr === 0x48 && d.frames[0].rw === 'W' && d.frames[0].bytes.join() === '1,96,160' && d.frames[0].acks.every(Boolean), 'write: decoded address, W, bytes, all ACKed');
+  check(d.fields.filter((f) => f.kind === 'start').length === 1 && d.fields.filter((f) => f.kind === 'stopcond').length === 1, 'one START and one STOP');
+  const cr = B.simI2CRead(0x48, 2, 0x00, w), [s2, d2] = B.unpack(cr.s, 2), r = B.decodeI2C(s2, d2);
+  check(r.frames.length === 2 && r.fields.some((f) => f.kind === 'restart'), 'register read: a repeated START splits it into two frames');
+  check(r.frames[1].rw === 'R' && r.frames[1].bytes.join() === '25,64' && r.frames[1].acks.join() === 'true,true,false', 'read: 0x19 0x40, master ACKs then NACKs the last byte');
+  const nk = B.simI2CRead(0x49, 2, null, w), [s3, d3] = B.unpack(nk.s, 2), k = B.decodeI2C(s3, d3);
+  check(k.frames[0].acks.join() === 'false' && k.fields.some((f) => f.kind === 'nack'), 'wrong address: NACK field');
+  const np = B.simI2CRead(0x48, 1, null, W({ pullups: false, internal: false })), [s4, d4] = B.unpack(np.s, 2);
+  check(B.decodeI2C(s4, d4).frames.length === 0 && np.acks === 'A', 'no pull-ups: the decoder sees no START, while the master believes it got an ACK');
+  check(B.simI2CRead(0x48, 2, 0, W({ pullups: false })).read === '19 40', 'internal pull-ups alone are enough at this speed');
+}
+
+console.log('\n## SPI');
+for (const mode of [0, 1, 2, 3]) {
+  const lb = B.simSPI(mode, [0xa5, 0x3c], W({ spiDev: 'loopback' })), ch = B.unpack(lb.s, 4), d = B.decodeSPI(...ch, mode);
+  check(d.pairs.map((p) => p.mosi).join() === '165,60' && d.pairs.map((p) => p.miso).join() === '165,60', `mode ${mode}: loopback decodes on both lines`);
+}
+{
+  const f0 = B.simSPI(0, [0x9f, 0, 0, 0], W()), c0 = B.unpack(f0.s, 4);
+  check(B.decodeSPI(...c0, 0).pairs.map((p) => p.miso).join() === '255,239,64,24', 'flash in mode 0: JEDEC ID ef 40 18');
+  const l1 = B.unpack(B.simSPI(1, [0x9f], W({ spiDev: 'loopback' })).s, 4);
+  check(B.decodeSPI(...l1, 0).pairs.map((p) => p.mosi)[0] !== 0x9f, 'decoding mode-1 traffic as mode 0 reads the wrong bits (it samples as the data changes)');
+  const f1 = B.simSPI(1, [0x9f, 0, 0, 0], W());
+  check(f1.read !== 'ff ef 40 18', 'the flash does not answer in mode 1');
+  const cs = B.unpack(f0.s, 4)[3];
+  check(cs[0] === 1 && cs[cs.length - 1] === 1 && cs.includes(0), 'CS idles high and goes low for the transfer');
+}
+
+console.log('\n## helpers');
+check(B.parseHex('48 65 6c').join() === '72,101,108' && B.parseHex('48656c').join() === '72,101,108' && B.parseHex('0x48,0x65').join() === '72,101', 'parseHex accepts spaced, run-together and 0x bytes');
+let threw = false; try { B.parseHex('zz'); } catch { threw = true; }
+check(threw, 'parseHex refuses non-hex');
+threw = false; try { B.parseHex('00'.repeat(17)); } catch { threw = true; }
+check(threw, `parseHex refuses more than ${B.MAX_BYTES} bytes`);
+check(B.overhead('uart', { bytes: 2 }).wire === 20 && B.overhead('uart', { bytes: 2, cfg: { bits: 8, parity: 'E', stop: 2 } }).perByte === 12, 'UART overhead: 10 bits per byte at 8N1, 12 at 8E2');
+check(B.overhead('i2c', { bytes: 2 }).wire === 27, 'I2C write of two bytes: 27 clocks (address + 2 bytes, 9 each)');
+check(B.byteLabel(0x41) === "0x41 'A'" && B.byteLabel(0x05) === '0x05', 'byte labels show printable characters only');
+
+console.log(`\n${n - fails} passed, ${fails} failed`);
+process.exit(fails ? 1 : 0);

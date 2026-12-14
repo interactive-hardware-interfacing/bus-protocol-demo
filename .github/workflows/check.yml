@@ -1,0 +1,58 @@
+name: Checks
+
+# Runs on every push and pull request. The Pages deploy (pages.yml) is separate;
+# this only tells you whether the page, the decoders and the firmware still hold
+# together. Nothing here needs a board.
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  static:
+    name: Page files and decoders
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Modules parse, imports and element ids resolve, nothing loads from another site
+        run: node tests/check_imports.mjs
+      - name: Every bus, format and mode through encoder and decoder
+        run: node tests/decode_test.mjs
+
+  firmware:
+    name: Firmware on simulated wires, against the page's simulator
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: code.py compiles
+        run: python -m py_compile firmware/bus/code.py
+      - name: Firmware and simulator agree tick for tick (CircuitPython modules mocked)
+        run: python tests/firmware_test.py
+
+  page:
+    name: Page in Chrome with the simulator
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install playwright
+      - name: Browser
+        # GitHub's Ubuntu image has Google Chrome; fetch Playwright's Chromium only if it ever doesn't.
+        run: command -v google-chrome || python -m playwright install --with-deps chromium
+      - name: All three buses in the simulator, no script errors, no third-party requests, fonts load from fonts/
+        run: python tests/page_test.py

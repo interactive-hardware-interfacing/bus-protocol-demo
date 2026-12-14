@@ -1,0 +1,373 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bus Protocols</title>
+<meta name="description" content="UART, I²C and SPI in slow motion: a XIAO ESP32-C3 bit-bangs each bus on real pins and the page draws and decodes every bit, over Web Serial. A simulator runs without hardware.">
+<link rel="stylesheet" href="fonts/fonts.css">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="css/style.css?v=0.1.0">
+</head>
+<body>
+<div class="wrap">
+
+<header>
+  <p class="eyebrow"><a href="https://interactive-hardware-interfacing.github.io/#wireless">Wireless communication</a> · demo</p>
+  <h1>Bus Protocols</h1>
+  <p class="tag">How a chip talks to the sensor beside it. UART, I²C and SPI sent in slow motion on real wires, with every bit drawn and decoded.</p>
+  <nav aria-label="Page">
+    <a href="#" data-view="" aria-current="page">Instrument</a>
+    <a href="#hardware" data-view="hardware" aria-current="false">Hardware</a>
+    <a href="#firmware" data-view="firmware" aria-current="false">Firmware</a>
+    <a href="#about" data-view="about" aria-current="false">About</a>
+    <span class="navsep" aria-hidden="true"></span>
+    <a href="https://github.com/interactive-hardware-interfacing/bus-protocol-demo">Source</a>
+    <a href="https://interactive-hardware-interfacing.github.io/">All tools</a>
+  </nav>
+</header>
+
+<!-- ================= INSTRUMENT ================= -->
+<div id="instrument">
+
+<div class="bar">
+  <button id="connect" class="primary">Connect board</button>
+  <button id="sim">Try without hardware</button>
+  <button id="disconnect">Disconnect</button>
+  <span id="status">Not connected</span>
+  <button id="presenter" class="small" aria-pressed="false" title="Big and quiet, for the projector (P / Esc)">Presenter</button>
+</div>
+
+<div class="note" id="nowebserial" data-presenter="hide" hidden>
+  This browser can’t open USB serial ports. Use <strong>Chrome</strong> or <strong>Edge</strong> on a laptop or desktop. <strong>Try without hardware</strong> works anywhere.
+</div>
+
+<div class="busrow">
+  <div class="seg" role="group" aria-label="Bus">
+    <button type="button" class="segbtn" data-bus="uart" aria-pressed="true">UART</button>
+    <button type="button" class="segbtn" data-bus="i2c" aria-pressed="false">I²C</button>
+    <button type="button" class="segbtn" data-bus="spi" aria-pressed="false">SPI</button>
+  </div>
+  <label class="inline" for="rate">Speed</label>
+  <input id="rate" type="range" min="20" max="1000" step="10" value="200" aria-describedby="rateOut">
+  <span id="rateOut" class="mono rateout">50 bits/s</span>
+</div>
+
+<div class="grid2 sendgrid">
+  <div class="panel">
+    <h2 id="sendTitle">Send</h2>
+
+    <!-- UART -->
+    <div class="busform" data-for="uart">
+      <div class="formrow">
+        <label for="uMsg">Message</label>
+        <input id="uMsg" value="Hi!" maxlength="32" autocomplete="off" spellcheck="false">
+        <select id="uKind" aria-label="Message is"><option value="text">as text</option><option value="hex">as hex bytes</option></select>
+      </div>
+      <div class="formrow">
+        <label for="uBits">Frame</label>
+        <select id="uBits" aria-label="Data bits"><option>5</option><option>6</option><option>7</option><option selected>8</option></select>
+        <select id="uPar" aria-label="Parity"><option value="N" selected>no parity</option><option value="E">even parity</option><option value="O">odd parity</option></select>
+        <select id="uStop" aria-label="Stop bits"><option value="1" selected>1 stop bit</option><option value="2">2 stop bits</option></select>
+      </div>
+      <p class="hint" id="uAnatomy"></p>
+    </div>
+
+    <!-- I2C -->
+    <div class="busform" data-for="i2c" hidden>
+      <div class="formrow">
+        <label for="iAddr">Address</label>
+        <input id="iAddr" class="hexin" value="48" maxlength="4" autocomplete="off" spellcheck="false" aria-describedby="iAddrHint">
+        <select id="iOp" aria-label="Operation"><option value="read" selected>read</option><option value="write">write</option></select>
+      </div>
+      <div class="formrow" id="iReadRow">
+        <label for="iReg">Register</label>
+        <input id="iReg" class="hexin" value="00" maxlength="4" autocomplete="off" spellcheck="false" placeholder="none">
+        <label for="iN">bytes</label>
+        <input id="iN" type="number" min="1" max="16" value="2">
+      </div>
+      <div class="formrow" id="iWriteRow" hidden>
+        <label for="iData">Bytes</label>
+        <input id="iData" value="01 60 a0" autocomplete="off" spellcheck="false">
+      </div>
+      <div class="formrow">
+        <label class="inline"><input type="checkbox" id="iPull" checked> chip’s internal pull-ups</label>
+        <button id="scan" class="small" type="button">Scan the bus</button>
+      </div>
+      <p class="hint" id="iAddrHint">Addresses and registers are hex. The demo sensor (and the simulator) answers at 0x48: register 0 is the temperature, 1 the configuration.</p>
+    </div>
+
+    <!-- SPI -->
+    <div class="busform" data-for="spi" hidden>
+      <div class="formrow">
+        <label for="sMode">Mode</label>
+        <select id="sMode">
+          <option value="0" selected>0: clock idles low, sample on rising</option>
+          <option value="1">1: clock idles low, sample on falling</option>
+          <option value="2">2: clock idles high, sample on falling</option>
+          <option value="3">3: clock idles high, sample on rising</option>
+        </select>
+      </div>
+      <div class="formrow">
+        <label for="sData">Bytes</label>
+        <input id="sData" value="9f 00 00 00" autocomplete="off" spellcheck="false">
+      </div>
+      <p class="hint">0x9f asks a flash chip for its JEDEC ID; the three 00 bytes are clocks for its answer. SPI is full duplex: a byte comes back for every byte sent.</p>
+    </div>
+
+    <div class="formrow sendrow">
+      <button id="send" class="primary" type="button" disabled>Send</button>
+      <span id="sendStatus" class="hint"></span>
+    </div>
+  </div>
+
+  <div class="panel">
+    <h2>Receiver</h2>
+    <div class="busform" data-for="uart">
+      <label for="uBaud" class="inline">Receiver’s baud rate, against the sender’s</label>
+      <input id="uBaud" type="range" min="50" max="150" step="1" value="100">
+      <span id="uBaudOut" class="mono">100 %</span>
+      <p class="hint">UART has no clock wire: both ends must agree on the bit length. Move this off 100 % and watch where the receiver samples.</p>
+    </div>
+    <div class="busform" data-for="i2c" hidden>
+      <p class="hint">Nothing to set: I²C carries its own clock (SCL), and every byte is acknowledged on the ninth clock, so the receiver always knows where the bits are.</p>
+    </div>
+    <div class="busform" data-for="spi" hidden>
+      <label for="sDecMode">Decode as mode</label>
+      <select id="sDecMode"><option value="same" selected>same as sent</option><option value="0">0</option><option value="1">1</option><option value="2">2</option><option value="3">3</option></select>
+      <p class="hint">A receiver set to the wrong mode samples on the edge where the data changes.</p>
+    </div>
+    <div id="simWiring" hidden>
+      <h2 class="sub">Simulated wiring</h2>
+      <div class="busform" data-for="uart"><label class="inline"><input type="checkbox" id="wLoop" checked> jumper from TX (D6) to RX (D7)</label></div>
+      <div class="busform" data-for="i2c" hidden>
+        <label class="inline"><input type="checkbox" id="wPull" checked> 4.7 kΩ pull-ups fitted</label>
+        <label class="inline" for="wAddr">device at</label>
+        <select id="wAddr"><option value="72" selected>0x48</option><option value="73">0x49</option><option value="none">nothing</option></select>
+      </div>
+      <div class="busform" data-for="spi" hidden>
+        <label class="inline" for="wSpi">on MISO</label>
+        <select id="wSpi"><option value="flash" selected>a flash chip (modes 0 and 3)</option><option value="loopback">a jumper from MOSI</option><option value="none">nothing</option></select>
+      </div>
+      <label class="inline"><input type="checkbox" id="wGlitch"> a glitch on the data line</label>
+    </div>
+  </div>
+</div>
+
+<div class="panel diagpanel" data-presenter="hero">
+  <div class="diaghead">
+    <h2>On the wires</h2>
+    <span id="legend" class="legend"></span>
+    <label class="inline zoom" for="zoom">zoom</label>
+    <input id="zoom" type="range" min="1" max="16" step="0.5" value="4">
+  </div>
+  <div id="scroller" class="scroller"><canvas id="diagram" height="240"></canvas></div>
+  <p class="hint" id="diagHint">Send something to see it on the wires. Each bit takes four ticks of the board’s clock.</p>
+</div>
+
+<div class="stats">
+  <div><div class="n" id="stBytes">—</div><div class="k">payload bytes</div></div>
+  <div><div class="n" id="stWire">—</div><div class="k" id="stWireK">bits on the wire</div></div>
+  <div><div class="n" id="stEff">—</div><div class="k">efficiency</div></div>
+  <div><div class="n" id="stReal">—</div><div class="k" id="stRealK">at real speed</div></div>
+</div>
+
+<div class="grid2 lowergrid">
+  <div class="panel">
+    <h2>Decoded</h2>
+    <div class="tablewrap"><table id="fields"><thead><tr><th>#</th><th>bit</th><th>field</th><th>hex</th><th>binary</th><th>note</th></tr></thead><tbody></tbody></table></div>
+    <div class="formrow">
+      <button id="csvTicks" class="small" type="button" disabled>Ticks CSV</button>
+      <button id="csvFields" class="small" type="button" disabled>Decoded CSV</button>
+    </div>
+  </div>
+  <div class="panel">
+    <h2>What to look for</h2>
+    <div id="explain" class="explain"></div>
+  </div>
+</div>
+
+<div class="termpanel" data-presenter="hide">
+  <div class="termbar"><span class="dots"><i></i><i></i><i></i></span><span>serial log · 115200 8N1 · page → board: UART · I2CR · I2CW · SPI · SCAN · RATE · HELLO?</span></div>
+  <div id="log"></div>
+  <div class="logbar">
+    <input id="logcmd" placeholder="e.g. I2CR 48 2 00 · SPI 0 9f 00 00 00 · UART 48 69" autocomplete="off" spellcheck="false" aria-label="Command to the board">
+    <button id="logsend" class="small">Send</button>
+  </div>
+</div>
+
+</div><!-- /instrument -->
+
+<!-- ================= HARDWARE ================= -->
+<section class="view" id="hardware" aria-label="Hardware" hidden>
+  <div class="viewhead">
+    <h2>Hardware</h2>
+    <p class="lede">One board, a few jumper wires, and whatever I²C or SPI part you have on the bench.</p>
+    <button type="button" class="small" data-back>Back to instrument</button>
+  </div>
+
+  <h3>Wiring</h3>
+  <div class="wiringfig">
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 300" font-family="system-ui, sans-serif" font-size="12" role="img" aria-label="A XIAO ESP32-C3 connected to a laptop. D6 is jumpered to D7 for UART. D4 (SDA) and D5 (SCL) go to an I2C sensor with 4.7 kilohm pull-ups to 3V3. D8 (SCK), D10 (MOSI), D9 (MISO) and D3 (CS) go to an SPI flash chip.">
+      <style>
+        .board { fill: var(--panel); stroke: var(--muted); stroke-width: 1.5; }
+        .lbl { fill: var(--ink); } .mut { fill: var(--muted); }
+        .w-u { fill: none; stroke: var(--magenta); stroke-width: 2; }
+        .w-i { fill: none; stroke: var(--accent); stroke-width: 2; }
+        .w-s { fill: none; stroke: var(--yellow); stroke-width: 2; }
+        .w-p { fill: none; stroke: var(--muted); stroke-width: 1.5; stroke-dasharray: 4 3; }
+        .usb { fill: none; stroke: var(--ok); stroke-width: 2; }
+      </style>
+      <rect x="20" y="115" width="90" height="60" rx="6" class="board"/>
+      <text x="65" y="148" text-anchor="middle" class="lbl">Laptop</text>
+      <path d="M110 145 H 190" class="usb"/><text x="150" y="137" text-anchor="middle" class="mut" font-size="10">USB-C</text>
+      <rect x="190" y="60" width="150" height="180" rx="8" class="board"/>
+      <text x="265" y="84" text-anchor="middle" class="lbl" font-weight="600">XIAO ESP32-C3</text>
+      <text x="265" y="100" text-anchor="middle" class="mut" font-size="10">firmware/bus</text>
+      <text x="330" y="126" text-anchor="end" class="mut" font-size="11">D6 TX</text>
+      <text x="330" y="146" text-anchor="end" class="mut" font-size="11">D7 RX</text>
+      <text x="330" y="170" text-anchor="end" class="mut" font-size="11">D4 SDA</text>
+      <text x="330" y="190" text-anchor="end" class="mut" font-size="11">D5 SCL</text>
+      <text x="200" y="170" class="mut" font-size="11">D8 SCK</text>
+      <text x="200" y="190" class="mut" font-size="11">D10 MOSI</text>
+      <text x="200" y="210" class="mut" font-size="11">D9 MISO</text>
+      <text x="200" y="230" class="mut" font-size="11">D3 CS</text>
+      <path d="M340 122 H 380 V 142 H 340" class="w-u"/><text x="388" y="136" class="mut" font-size="10">loopback jumper</text>
+      <path d="M340 166 H 520" class="w-i"/><path d="M340 186 H 520" class="w-i"/>
+      <rect x="520" y="150" width="130" height="52" rx="6" class="board"/>
+      <text x="585" y="172" text-anchor="middle" class="lbl">I²C sensor</text>
+      <text x="585" y="188" text-anchor="middle" class="mut" font-size="10">e.g. TMP102 at 0x48</text>
+      <path d="M492 166 V 112 M508 186 V 112" class="w-p"/><text x="500" y="104" text-anchor="middle" class="mut" font-size="10">4.7 kΩ to 3V3</text>
+      <path d="M190 166 H 150 V 262 H 520 M190 186 H 160 V 270 H 520 M190 206 H 170 V 278 H 520 M190 226 H 180 V 286 H 520" class="w-s"/>
+      <rect x="520" y="250" width="130" height="44" rx="6" class="board"/>
+      <text x="585" y="270" text-anchor="middle" class="lbl">SPI flash</text>
+      <text x="585" y="285" text-anchor="middle" class="mut" font-size="10">e.g. W25Q, 3.3 V</text>
+    </svg>
+  </div>
+  <table>
+    <tr><th>Bus</th><th>Signal</th><th>XIAO pin</th><th>Goes to</th></tr>
+    <tr><td>UART</td><td>TX (out)</td><td>D6</td><td>D7 with a jumper (loopback), or a device’s RX</td></tr>
+    <tr><td></td><td>RX (in)</td><td>D7</td><td>D6, or a device’s TX</td></tr>
+    <tr><td>I²C</td><td>SDA</td><td>D4</td><td>the sensor’s SDA, plus 4.7 kΩ to 3V3</td></tr>
+    <tr><td></td><td>SCL</td><td>D5</td><td>the sensor’s SCL, plus 4.7 kΩ to 3V3</td></tr>
+    <tr><td>SPI</td><td>SCK</td><td>D8</td><td>the chip’s CLK</td></tr>
+    <tr><td></td><td>MOSI</td><td>D10</td><td>the chip’s DI (or D9, as a loopback)</td></tr>
+    <tr><td></td><td>MISO</td><td>D9</td><td>the chip’s DO</td></tr>
+    <tr><td></td><td>CS</td><td>D3</td><td>the chip’s /CS</td></tr>
+  </table>
+  <p class="tag">Every device shares GND and 3V3 with the XIAO. Nothing here is 5 V: the ESP32-C3’s pins are 3.3 V only.</p>
+
+  <h3>Parts</h3>
+  <ul>
+    <li>A Seeed XIAO ESP32-C3 and a USB-C data cable.</li>
+    <li>Jumper wires. For a first session, two jumpers are enough: D6 to D7 (UART) and D10 to D9 (SPI).</li>
+    <li>Any 3.3 V I²C breakout: a TMP102 at 0x48 matches the simulator; any other works with <b>Scan the bus</b> and its own address.</li>
+    <li>Two 4.7 kΩ resistors for the I²C pull-ups (many breakouts already have them).</li>
+    <li>Optional: a 3.3 V SPI flash breakout (W25Q-series) to read a real JEDEC ID; LEDs with 1 kΩ resistors on the lines, to watch the bits go by.</li>
+  </ul>
+
+  <h3>Things that bite</h3>
+  <ul>
+    <li>D8 and D9 are strapping pins: if a device holds D9 low while the board resets, it starts in its bootloader. Unplug MISO, reset, plug it back.</li>
+    <li>I²C lines are only ever pulled low. With no pull-up anywhere (turn the internal ones off, remove the resistors) they never come back up, and the decoder sees nothing.</li>
+    <li><b>Scan the bus</b> uses the chip’s I²C hardware at 100 kHz and needs real pull-up resistors: the internal ones are too weak for it.</li>
+    <li>If the chooser shows no port, the cable is the usual suspect: many USB-C cables are charge-only.</li>
+  </ul>
+  <p class="tag">Pinout detail is in <a href="https://github.com/interactive-hardware-interfacing/bus-protocol-demo/blob/main/wiring/wiring.md">wiring/wiring.md</a>.</p>
+</section>
+
+<!-- ================= FIRMWARE ================= -->
+<section class="view" id="firmware" aria-label="Firmware" hidden>
+  <div class="viewhead">
+    <h2>Put the firmware on the board</h2>
+    <p class="lede">One role, one <code>code.py</code>, written straight from this page. Chrome or Edge.</p>
+    <button type="button" class="small" data-back>Back to instrument</button>
+  </div>
+
+  <div class="steps">
+    <div class="step"><b>1. Plug in</b><p>Connect the XIAO ESP32-C3 over USB. If the instrument is connected to it, this page disconnects it first.</p></div>
+    <div class="step"><b>2. Install</b><p>Click <b>Install firmware</b> and pick the port named <em>USB JTAG/serial debug unit</em>.</p></div>
+    <div class="step"><b>3. Wait for hello</b><p>The page writes <code>code.py</code> over CircuitPython’s REPL, checks its size and CRC on the board, reboots it, and waits for its first line.</p></div>
+    <div class="step"><b>4. Connect</b><p>Back on the instrument, click <b>Connect board</b>. Add the jumpers and send something.</p></div>
+  </div>
+
+  <div class="panel fwpanel">
+    <div class="fwrow">
+      <button id="fwInstall" class="primary">Install firmware</button>
+      <span id="fwStatus" class="fwstatus">Ready. Plug the board in.</span>
+    </div>
+    <progress id="fwBar" max="1" value="0" hidden></progress>
+    <div class="note" id="fwNoRepl" hidden>
+      <strong>No CircuitPython on that board.</strong> A XIAO ESP32-C3 fresh from the bag runs Seeed’s factory sketch, not CircuitPython. Install CircuitPython once with the button below, then come back to <b>Install firmware</b>.
+    </div>
+    <div class="cpflash">
+      <h3>Bare board? Install CircuitPython first</h3>
+      <ol>
+        <li>Download the <b>.bin</b> (not the .uf2) for the XIAO ESP32-C3 from <a href="https://circuitpython.org/board/seeed_xiao_esp32c3/" target="_blank" rel="noopener">circuitpython.org</a>. The download site doesn’t let a page fetch it directly, so it’s a save-then-pick.</li>
+        <li><button id="cpLoad" class="small">Choose .bin…</button> <input type="file" id="cpFile" accept=".bin" hidden> <span id="cpName" class="tag">nothing chosen</span></li>
+        <li><button id="cpFlash" class="small" disabled>Flash CircuitPython</button> — erases the board and writes the image (about a minute). If the chip doesn’t answer, unplug, hold <b>BOOT</b> while plugging back in, and retry.</li>
+      </ol>
+      <p class="tag">This step uses <a href="https://github.com/espressif/esptool-js">esptool-js</a>, kept in <code>flasher/</code> under its own licence (Apache-2.0).</p>
+    </div>
+    <h3>Log</h3>
+    <div id="fwLog" class="fwlog" aria-live="polite"></div>
+  </div>
+
+  <details>
+    <summary>Doing it by hand instead</summary>
+    <ul>
+      <li><strong>Thonny:</strong> Tools → Options → Interpreter → <em>CircuitPython (generic)</em>, pick the port, open <code>firmware/bus/code.py</code>, then File → Save as… → <em>CircuitPython device</em>, name it <code>code.py</code>.</li>
+      <li><strong>A serial terminal is enough to drive it:</strong> 115200 baud, type <code>I2CR 48 2 00</code> and read the JSON that comes back. The commands are in <a href="https://github.com/interactive-hardware-interfacing/bus-protocol-demo/blob/main/PROTOCOL.md">PROTOCOL.md</a>.</li>
+    </ul>
+  </details>
+</section>
+
+<!-- ================= ABOUT ================= -->
+<section class="view" id="about" aria-label="About this demo" hidden>
+  <div class="viewhead">
+    <h2>About this demo</h2>
+    <p class="lede">What it shows, how to run it in front of a room, and where the bits come from.</p>
+    <button type="button" class="small" data-back>Back to instrument</button>
+  </div>
+
+  <h3>What it shows</h3>
+  <p>Before a sensor reading can go over the air, it has to get from the sensor to the radio’s chip. That last few centimetres is a wired bus, and almost always one of three: <strong>UART</strong> (two wires, no clock, both ends agree on a speed), <strong>I²C</strong> (two shared wires, a clock, addresses, and an acknowledgement after every byte) or <strong>SPI</strong> (a clock, a wire each way, and a chip-select per device; fast and simple, but more wires).</p>
+  <p>The board sends each one thousands of times slower than usual, so the bits can be watched: on the page as they arrive, and on LEDs if you wire some to the lines. After every quarter-bit it reads back what the wires really carry, so a missing pull-up or a loose jumper shows up as it really is.</p>
+  <p><strong>Try this during the tour:</strong> send “Hi!” over UART and find the start and stop bits around each letter. Move the receiver’s baud rate to 80 % and watch the letters turn to garbage. Then read the temperature over I²C and find the address, the ACKs and the repeated START. Finally read the flash chip’s ID in mode 0, then mode 1: the same chip says nothing sensible.</p>
+
+  <h3>How it works</h3>
+  <p>The firmware drives the pins one tick at a time (4 ticks per bit, 200 ticks a second by default) and reports every tick’s levels as one hex digit. It streams them as it goes (<code>part</code> lines) and sends the whole capture at the end (<code>cap</code>). The page decodes the capture itself, the way a logic analyser does: start bits and sampling points for UART, START and STOP conditions and ninth-clock ACKs for I²C, and the mode’s sampling edge for SPI. The simulator runs the same schedule against simulated wires and devices, and a test in <code>tests/</code> checks its captures match the firmware’s tick for tick.</p>
+  <p><strong>Known quirks:</strong></p>
+  <ul>
+    <li>Real buses run at 9600 baud to tens of MHz. This one is deliberately slow; the <em>at real speed</em> tile says how long the same transfer would really take.</li>
+    <li>Bit-banged I²C at 50 bits a second is far below the 10 kHz minimum of SMBus parts. Plain I²C parts don’t mind; an SMBus part may time out.</li>
+    <li><b>Scan the bus</b> is the one full-speed operation: it uses the chip’s I²C hardware for a moment.</li>
+  </ul>
+
+  <h3>The pieces</h3>
+  <table>
+    <tr><th>Part</th><th>What it is</th></tr>
+    <tr><td><code>index.html</code>, <code>css/</code>, <code>js/app.js</code></td><td>This page: the controls, the timing diagram and the decoded table.</td></tr>
+    <tr><td><code>js/bus.js</code></td><td>The three buses with no DOM: the tick schedules, simulated wires and devices, and the decoders.</td></tr>
+    <tr><td><code>js/bridge.js</code>, <code>js/sim.js</code></td><td>Web Serial reader for the board’s line-JSON, and the simulator that stands in for the board.</td></tr>
+    <tr><td><code>js/install.js</code>, <code>js/device/</code>, <code>flasher/</code></td><td>The Firmware tab: CircuitPython raw REPL, and esptool-js for bare boards.</td></tr>
+    <tr><td><code>firmware/bus/code.py</code></td><td>The board’s firmware: one CircuitPython file.</td></tr>
+    <tr><td><code>PROTOCOL.md</code>, <code>wiring/</code></td><td>The serial contract, the tick schedules, and the hookup.</td></tr>
+  </table>
+  <p class="tag">Part of <a href="https://interactive-hardware-interfacing.github.io/">Interactive Hardware Interfacing</a>.
+    GPL-2.0, except <code>flasher/</code> (Apache-2.0); see <a href="https://github.com/interactive-hardware-interfacing/bus-protocol-demo/blob/main/LICENSES.md">LICENSES.md</a>.</p>
+</section>
+
+<footer>
+  Bus Protocols v0.1.0 · Part of
+  <a href="https://interactive-hardware-interfacing.github.io/">Interactive Hardware Interfacing</a>.
+  Works in Chrome and Edge via Web Serial.
+  <a href="https://github.com/interactive-hardware-interfacing/bus-protocol-demo/blob/main/LICENSE">GPL-2.0</a>, except <code>flasher/</code>;
+  see <a href="https://github.com/interactive-hardware-interfacing/bus-protocol-demo/blob/main/LICENSES.md">LICENSES.md</a>.
+  Maintained by <a href="https://github.com/LC-Linkous">LC Linkous</a>.
+</footer>
+
+</div>
+<script type="module" src="js/app.js?v=0.1.0"></script>
+</body>
+</html>
