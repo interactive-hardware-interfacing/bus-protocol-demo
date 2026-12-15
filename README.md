@@ -30,7 +30,7 @@ Things to try are on the page (*What to look for*) and on the About tab.
 ## Hardware
 
 One XIAO ESP32-C3 and jumper wires: D6→D7 for UART, D10→D9 for SPI. Optionally a 3.3 V I²C
-sensor on D4/D5 with 4.7 kΩ pull-ups (a TMP102 at 0x48 matches the simulator, including its 30 ms bus timeout: keep I²C at 150 ticks/s or faster) and a W25Q-series
+sensor on D4/D5 with 4.7 kΩ pull-ups (a TMP102 at 0x48 matches the simulator, including its bus timeout of about 30 ms: keep I²C at 150 ticks/s or faster) and a W25Q-series
 SPI flash on D8/D9/D10/D3. See [`wiring/wiring.md`](wiring/wiring.md).
 
 ## Putting the firmware on the board
@@ -71,15 +71,15 @@ from `file://`.
 
 ## Checks
 
-`.github/workflows/check.yml` runs on every push and pull request (the Pages deploy is separate).
-None of it needs a board:
+`.github/workflows/check.yml` runs on every push and pull request, and the Pages deploy
+(`pages.yml`) runs it first and only publishes if it passes. None of it needs a board:
 
 | check | runs |
 |---|---|
-| page files | `node tests/check_imports.mjs`: modules parse, imports and element ids resolve, nothing loads from another site |
-| decoders | `node tests/decode_test.mjs`: every UART format (5–8 bits, N/E/O, 1–2 stop), every SPI mode, I²C writes, register reads, NACKs, missing pull-ups, wrong baud rates and wrong modes, through encoder and decoder |
-| firmware | `python tests/firmware_test.py`: `code.py` on mocked CircuitPython modules wired to simulated devices (`tests/busworld.py`), checked for the right ACKs and bytes, and compared **tick for tick** with the page's simulator on the cases in `tests/cases.json` |
-| page | `python tests/page_test.py`: headless Chrome through all three buses in the simulator, the faults, the serial-log command box and the exports; fails on any script error or request to another site |
+| page files | `node tests/check_imports.mjs`: modules parse, imports and element ids resolve, nothing loads (or is imported, in `js/` and `flasher/`) from another site, and the page's Content-Security-Policy hash matches its inline style |
+| decoders | `node tests/decode_test.mjs`: every UART format (5–8 bits, N/E/O, 1–2 stop), every SPI mode, I²C writes, register reads, NACKs, missing pull-ups, wrong baud rates and wrong modes, through encoder and decoder; the ticks each UART dot marks; what each glitch does; the TMP102's register rules and timeout; the tiles' byte and clock counts; which board lines the page accepts |
+| firmware | `python tests/firmware_test.py`: `code.py` on mocked CircuitPython modules wired to simulated devices (`tests/busworld.py`), checked for the right ACKs and bytes, refused commands, over-long lines and read-after-wait timing, and compared **tick for tick** (and error message for error message) with the page's simulator on the cases in `tests/cases.json`; also the Python the installer runs on the board to swap `code.py` in place |
+| page | `python tests/page_test.py`: headless Chrome through all three buses in the simulator, the faults, the speed warning, the serial-log command box and the exports; a fake serial port feeding malformed lines and another demo's firmware; the flasher with the vendored esptool-js; a phone-width layout; fails on any script error, console error, CSP violation or request to another site |
 
 The hardware test is still you and the board.
 

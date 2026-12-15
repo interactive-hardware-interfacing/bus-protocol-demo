@@ -128,9 +128,11 @@ The simulator (and the firmware test) wire these to the pins:
   inactive level, the inverse of POL: no alert is modelled) and the low nibble reads 0. The EM
   bit is stored, but extended (13-bit) mode is not modelled.
 - **The TMP102's timeout**: like the real chip, the simulated sensor drops a transfer (releases
-  SDA, waits for a new START) if SCL stays low for 30 ms between START and STOP. The schedule
-  above holds SCL low for at most 3 ticks, so at 100 ticks/s or slower the sensor stops
-  answering; the page warns below 150 ticks/s.
+  SDA, waits for a new START) if SCL stays low for 30 ms between START and STOP. That is TI's
+  typical figure; a real chip may wait up to 40 ms (no minimum is given). The schedule above
+  holds SCL low for at most 3 ticks, so the simulated sensor stops answering at 100 ticks/s or
+  slower, while a real one is only sure to at 75 ticks/s or slower. The page warns below
+  150 ticks/s.
 - **SPI flash**, W25Q-like: `9f` → JEDEC ID `ef 40 18` (a W25Q128; a real W25Q32 answers
   `ef 40 16`, a W25Q64 `ef 40 17`), `05` → status `00`, anything else `ff`. It samples MOSI on **rising** SCK edges and changes MISO on **falling** ones, as the
   real chip does, so it answers in modes 0 and 3 and returns garbage in 1 and 2.

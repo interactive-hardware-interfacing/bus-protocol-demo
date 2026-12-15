@@ -34,6 +34,21 @@ for (const m of html.matchAll(/<link[^>]+href="([^"?#]+)/g)) {
   if (/^https?:/.test(m[1])) { console.error(`✗ index.html loads ${m[1]} from another site`); bad++; }
   else if (!existsSync(join(root, m[1]))) { console.error(`✗ index.html: ${m[1]} not found`); bad++; }
 }
+// The Content-Security-Policy: present, strict, and its style hashes match the page's inline <style> blocks
+{
+  const { createHash } = await import('node:crypto');
+  const meta = /<meta http-equiv="Content-Security-Policy" content="([^"]+)">/.exec(html);
+  if (!meta) { console.error('✗ index.html has no Content-Security-Policy'); bad++; }
+  else {
+    const csp = meta[1];
+    if (/unsafe-inline|unsafe-eval|\*|https?:/.test(csp)) { console.error(`✗ the CSP allows more than this site's own files: ${csp}`); bad++; }
+    if (!/script-src 'self'(;|$)/.test(csp)) { console.error("✗ the CSP's script-src is not just 'self'"); bad++; }
+    const want = [...html.matchAll(/<style>([\s\S]*?)<\/style>/g)].map(m => `'sha256-${createHash('sha256').update(m[1], 'utf8').digest('base64')}'`);
+    const have = [...csp.matchAll(/'sha256-[^']+'/g)].map(m => m[0]);
+    for (const h of want) if (!have.includes(h)) { console.error(`✗ an inline <style> in index.html changed: put ${h} in the CSP's style-src`); bad++; }
+    for (const h of have) if (!want.includes(h)) { console.error(`✗ the CSP lists ${h}, which no inline <style> matches any more`); bad++; }
+  }
+}
 const cssFiles = walk(root).filter(f => f.endsWith('.css') && !f.includes('/.git/') && !f.includes('/node_modules/'));
 for (const f of cssFiles) {
   for (const m of readFileSync(f, 'utf8').matchAll(/url\(\s*['"]?([^'")]+)['"]?\s*\)/g)) {

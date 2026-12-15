@@ -42,9 +42,11 @@ Many breakouts already carry the pull-ups. The chip's internal pull-ups (about 4
 at the demo's slow speed but not for **Scan the bus**, which runs at 100 kHz. A TMP102 at 0x48
 matches the simulator; with anything else, scan first and use its address.
 
-A TMP102 (like many SMBus-style sensors) gives up on a transfer if SCL stays low for about
-30 ms. At the default 200 ticks/s SCL is low for at most 15 ms; at 100 ticks/s or slower the
-sensor stops answering. Keep I²C at 150 ticks/s or faster (the page warns below that).
+A TMP102 (like many SMBus-style sensors) gives up on a transfer if SCL stays low too long:
+30 ms typical, 40 ms at most, per TI's datasheet (no minimum is given). The demo holds SCL low
+for at most 3 ticks: 15 ms at the default 200 ticks/s. At 75 ticks/s or slower (40 ms) a real
+sensor always gives up; around 100 ticks/s it may or may not. Keep I²C at 150 ticks/s or
+faster (the page warns below that).
 
 ## SPI flash (W25Q-series, 3.3 V)
 

@@ -34,7 +34,7 @@ body:
     id: repro
     attributes:
       label: Steps to reproduce
-      description: Click by click. Say what the boards were doing at the time.
+      description: Click by click. Say what the board was doing at the time (and what was wired to it).
       placeholder: |
         1. Plug in the board, click Connect board
         2. I2C, address 48, read 2 bytes from register 00
@@ -59,6 +59,14 @@ body:
       label: Firmware identification
       description: Paste the `{"t":"hello",...}` line from the serial log. Leave blank in simulator mode.
       placeholder: '{"t":"hello","role":"bus","proto":1,"rate":200,"tpb":4,...}'
+  - type: input
+    id: page-version
+    attributes:
+      label: Page version
+      description: The version in the page's footer ("Bus Protocols v…"), or "local copy at commit …".
+      placeholder: "e.g. v0.3.0"
+    validations:
+      required: true
   - type: input
     id: browser
     attributes:

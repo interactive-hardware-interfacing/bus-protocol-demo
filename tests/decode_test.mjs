@@ -93,6 +93,25 @@ console.log('\n## the master\'s ACK/NACK on reads');
   check(k.fields.some((f) => f.kind === 'nack' && !f.byMaster), 'a NACK on the address is the device\'s (nobody there), not the master\'s');
 }
 
+console.log('\n## the sampling dots mark exactly the ticks the receiver read');
+{
+  let bytes = 0, wrong = 0;
+  for (const cfg of [{ bits: 8, parity: 'N', stop: 1 }, { bits: 7, parity: 'E', stop: 2 }]) {
+    for (const msg of [[0x48, 0x69, 0x21], [0x55, 0x2a, 0x0f], [0x00, 0x7f, 0x5a]]) {
+      const [, rx] = B.unpack(B.simUART(msg, cfg, W()).s, 2);
+      for (let pct = 50; pct <= 150; pct++) {
+        for (const b of B.decodeUART(rx, { ...cfg, tpb: B.TPB * 100 / pct }).bytes) {
+          bytes++;
+          const lv = b.samples.map((t) => rx[t]), data = lv.slice(1, 1 + cfg.bits).reduce((a, x, i) => a | (x << i), 0);
+          const stopsRead = lv.slice(1 + cfg.bits + (cfg.parity === 'N' ? 0 : 1));
+          if (lv[0] !== 0 || data !== b.value || b.framingOk !== stopsRead.every((x) => x === 1) || b.samples.some((t) => !Number.isInteger(t))) wrong++;
+        }
+      }
+    }
+  }
+  check(wrong === 0 && bytes > 1000, `at every receiver speed 50-150 %, the levels under the dots spell out exactly what was decoded (${bytes} bytes, ${wrong} wrong)`);
+}
+
 console.log('\n## the glitch: one spike where the receiver looks, one where it does not');
 {
   const cfg = { bits: 8, parity: 'N', stop: 1 }, hi = [0x48, 0x69, 0x21];

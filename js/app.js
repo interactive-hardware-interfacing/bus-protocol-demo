@@ -53,7 +53,8 @@ for (const btn of $$('.segbtn')) btn.addEventListener('click', () => setBus(btn.
 
 // ---- speed --------------------------------------------------------------------------------
 const rate = () => +$('#rate').value;
-// below this a real TMP102 can time out (SCL low for up to 3 ticks, and it gives up at about 30 ms); the simulator models it
+// below this a real TMP102 can time out: SCL is low for up to 3 ticks, and the chip gives up after 30 ms typical, 40 ms at most
+// (no minimum is specified, so this keeps a margin of 1.5x on the typical figure); the simulator models the typical 30 ms
 const I2C_SAFE_RATE = 150;
 function showRate() {
   $('#rateOut').textContent = `${(rate() / TPB).toFixed(rate() < 40 ? 1 : 0)} bits/s`;
@@ -222,8 +223,9 @@ const LEGEND = {
   spi: [['CS', '--yellow'], ['byte (MSB first)', '--accent'], ['stray bits', '--err']],
 };
 
-let last = null;
+let last = null, dots = [];
 function render() {
+  dots = [];
   const canvas = $('#diagram'), ctx = canvas.getContext('2d'), dpr = window.devicePixelRatio || 1;
   const legend = $('#legend'); legend.replaceChildren(...LEGEND[bus].map(([t, v]) => { const s = document.createElement('span'); s.textContent = t; s.style.color = cssVar(v); s.style.background = 'color-mix(in srgb, ' + cssVar(v) + ' 14%, transparent)'; return s; }));
   const names = CHANNELS[bus], H = TOP + names.length * ROW + 30;
@@ -256,9 +258,10 @@ function render() {
   });
   // UART: where the receiver samples each bit
   if (bus === 'uart') {
-    const tpb = TPB * 100 / +$('#uBaud').value;
     ctx.fillStyle = cssVar('--text');
-    for (const b of d.units) { const k = 1 + d.cfg.bits + (d.cfg.parity === 'N' ? 0 : 1) + d.cfg.stop; for (let i = 0; i < k; i++) { const t = b.t0 + (i + 0.5) * tpb; ctx.beginPath(); ctx.arc(X(t), yLo(1) + 8, 2, 0, 7); ctx.fill(); } }
+    // one dot in the middle of each tick the receiver read (decodeUART's samples), so a dot always sits on the level that was decoded
+    dots = d.units.flatMap((b) => b.samples);
+    for (const t of dots) { ctx.beginPath(); ctx.arc(X(t + 0.5), yLo(1) + 8, 2, 0, 7); ctx.fill(); }
   }
   // fields
   const K = KIND();
@@ -388,4 +391,4 @@ setBus('uart');
 render();
 
 // for tests and the curious: window.busDemo.state()
-window.busDemo = { state: () => ({ bus, cap, live, rows: rows(last), simulated, connected: !!board }) };
+window.busDemo = { state: () => ({ bus, cap, live, rows: rows(last), simulated, connected: !!board, dots: [...dots] }) };

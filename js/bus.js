@@ -49,7 +49,7 @@ export function unpack(s, nch) {
 
 // ---- simulated wires and devices ----------------------------------------------------------
 
-/** A TMP102 resets its serial interface if SCL stays low this long between START and STOP (datasheet: 30 ms typical). */
+/** A TMP102 resets its serial interface if SCL stays low this long between START and STOP (datasheet: 30 ms typical, 40 ms max, no min). */
 export const TMP102_TIMEOUT_MS = 30;
 
 /**
@@ -339,16 +339,19 @@ export function decodeUART(line, { tpb = TPB, bits = 8, parity = 'N', stop = 1 }
     const t0 = i, at = (k) => Math.round(t0 + (k + 0.5) * tpb); // middle of bit k (0 = start)
     if (at(0) >= n || line[at(0)] !== 0) { fields.push({ t0, t1: t0 + 1, row, kind: 'error', label: 'glitch' }); i++; continue; }
     fields.push({ t0, t1: t0 + tpb, row, kind: 'start', label: 'S' });
+    const samples = [at(0)]; // the ticks this receiver actually read: the page draws its dots on them
     let v = 0, ones = 0, k = 1, ok = true;
     for (let b = 0; b < bits; b++, k++) {
       if (at(k) >= n) { ok = false; break; }
+      samples.push(at(k));
       const x = line[at(k)]; v |= x << b; ones += x;
       fields.push({ t0: t0 + k * tpb, t1: t0 + (k + 1) * tpb, row, kind: 'bit', label: String(x) });
     }
     if (!ok) break;
     let parityOk = true;
     if (parity !== 'N') {
-      const x = line[Math.min(n - 1, at(k))], want = parity === 'E' ? ones & 1 : 1 - (ones & 1);
+      const pt = Math.min(n - 1, at(k)), x = line[pt], want = parity === 'E' ? ones & 1 : 1 - (ones & 1);
+      samples.push(pt);
       parityOk = x === want;
       fields.push({ t0: t0 + k * tpb, t1: t0 + (k + 1) * tpb, row, kind: parityOk ? 'parity' : 'error', label: parityOk ? 'P' : 'P✗' });
       k++;
@@ -356,10 +359,11 @@ export function decodeUART(line, { tpb = TPB, bits = 8, parity = 'N', stop = 1 }
     let framingOk = true;
     for (let s = 0; s < stop; s++, k++) {
       const x = at(k) < n ? line[at(k)] : 1;
+      if (at(k) < n) samples.push(at(k));
       if (x !== 1) framingOk = false;
       fields.push({ t0: t0 + k * tpb, t1: t0 + (k + 1) * tpb, row, kind: x === 1 ? 'stop' : 'error', label: x === 1 ? 'stop' : 'framing' });
     }
-    const byte = { t0, t1: t0 + k * tpb, value: v, parityOk, framingOk };
+    const byte = { t0, t1: t0 + k * tpb, value: v, parityOk, framingOk, samples };
     bytes.push(byte);
     fields.push({ t0: t0 + tpb, t1: t0 + (1 + bits) * tpb, row, kind: 'byte', label: byteLabel(v), value: v });
     // resume after the middle of the (last) stop bit

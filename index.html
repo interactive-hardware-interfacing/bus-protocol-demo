@@ -2,12 +2,15 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<!-- Only this site's own files may load: the page gets serial-port access. The hash is the hardware
+     diagram's inline style block; tests/check_imports.mjs fails if they drift apart. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'sha256-VQIVbHBBk/iVx/rqrxCjtz95CVjsJ2dYskFQsc0vSBk='; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Bus Protocols</title>
 <meta name="description" content="UART, I²C and SPI in slow motion: a XIAO ESP32-C3 bit-bangs each bus on real pins and the page draws and decodes every bit, over Web Serial. A simulator runs without hardware.">
 <link rel="stylesheet" href="fonts/fonts.css">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="css/style.css?v=0.2.0">
+<link rel="stylesheet" href="css/style.css?v=0.3.0">
 </head>
 <body>
 <div class="wrap">
@@ -51,7 +54,7 @@
   <label class="inline" for="rate">Speed</label>
   <input id="rate" type="range" min="20" max="1000" step="10" value="200" aria-describedby="rateOut">
   <span id="rateOut" class="mono rateout">50 bits/s</span>
-  <span id="rateWarn" class="ratewarn" hidden>Slow enough for a real TMP102 to give up: it resets its bus if SCL stays low 30 ms (the simulator does the same). Keep I²C at 150 ticks/s or faster.</span>
+  <span id="rateWarn" class="ratewarn" hidden>Slow enough for a real TMP102 to give up: it resets its bus if SCL stays low for about 30 ms (TI’s typical figure; at most 40 ms). The simulator uses 30 ms. Keep I²C at 150 ticks/s or faster.</span>
 </div>
 
 <div class="grid2 sendgrid">
@@ -263,7 +266,7 @@
   <ul>
     <li>A Seeed XIAO ESP32-C3 and a USB-C data cable.</li>
     <li>Jumper wires. For a first session, two jumpers are enough: D6 to D7 (UART) and D10 to D9 (SPI).</li>
-    <li>Any 3.3 V I²C breakout: a TMP102 at 0x48 matches the simulator (its registers, and its 30 ms bus timeout); any other works with <b>Scan the bus</b> and its own address.</li>
+    <li>Any 3.3 V I²C breakout: a TMP102 at 0x48 matches the simulator (its registers, and its bus timeout of about 30 ms); any other works with <b>Scan the bus</b> and its own address.</li>
     <li>Two 4.7 kΩ resistors for the I²C pull-ups (many breakouts already have them).</li>
     <li>Optional: a 3.3 V SPI flash breakout (W25Q-series) to read a real JEDEC ID (ef 40 18 for a W25Q128; smaller chips end in 16 or 17); LEDs with 1 kΩ resistors on the lines, to watch the bits go by (not to GND on D9, the boot pin, and on SDA/SCL only with the 4.7 kΩ pull-ups: see the wiring notes).</li>
   </ul>
@@ -342,7 +345,7 @@
   <p><strong>Known quirks:</strong></p>
   <ul>
     <li>Real buses run at 9600 baud to tens of MHz. This one is deliberately slow; the <em>at real speed</em> tile says how long the same transfer would really take.</li>
-    <li>Bit-banged I²C at 50 bits a second is far below what most sensors are specified for. Many SMBus-style parts, the TMP102 included, reset their bus if SCL stays low about 30 ms: at the default 200 ticks a second SCL is low at most 15 ms, but at 100 ticks a second or less the sensor stops answering. The simulator models that timeout, and the page warns when the speed is too slow for it.</li>
+    <li>Bit-banged I²C at 50 bits a second is far below what most sensors are specified for. Many SMBus-style parts, the TMP102 included, reset their bus if SCL stays low too long: 30 ms is TI’s typical figure for the TMP102 and 40 ms the most, with no minimum given. At the default 200 ticks a second SCL is low for at most 15 ms. At 75 ticks a second or less (40 ms) a real sensor always gives up; around 100 ticks a second it may or may not. The simulator uses the typical 30 ms, so it stops answering from 100 ticks a second down, and the page warns below 150.</li>
     <li><b>Scan the bus</b> is the one full-speed operation: it uses the chip’s I²C hardware for a moment.</li>
   </ul>
 
@@ -361,7 +364,7 @@
 </section>
 
 <footer>
-  Bus Protocols v0.2.0 · Part of
+  Bus Protocols v0.3.0 · Part of
   <a href="https://interactive-hardware-interfacing.github.io/">Interactive Hardware Interfacing</a>.
   Works in Chrome and Edge via Web Serial.
   <a href="https://github.com/interactive-hardware-interfacing/bus-protocol-demo/blob/main/LICENSE">GPL-2.0</a>, except <code>flasher/</code>;
@@ -370,6 +373,6 @@
 </footer>
 
 </div>
-<script type="module" src="js/app.js?v=0.2.0"></script>
+<script type="module" src="js/app.js?v=0.3.0"></script>
 </body>
 </html>

@@ -174,7 +174,8 @@ footer { margin-top: 48px; padding-top: 18px; border-top: 1px solid var(--line);
 footer a { color: var(--muted); } footer a:hover { color: var(--accent); }
 
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } html { scroll-behavior: auto; } }
-@media (max-width: 600px) { .wrap { padding: 0 16px 48px; } header h1 { font-size: 26px; } nav { gap: 2px 14px; } }
+@media (max-width: 600px) { .wrap { padding: 0 16px 48px; } header h1 { font-size: 26px; } nav { gap: 2px 14px; }
+  header::before { inset: -40px -16px 0; } /* reach the screen edge, not past it: .wrap's padding is 16 px here */ }
 
 /* presenter mode: body.presenter — big, quiet, for the projector.
    Mark elements with data-presenter="hide" to drop them and data-presenter="hero"

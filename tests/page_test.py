@@ -75,6 +75,13 @@ await until(() => st().cap && !st().live, 15000);
 check(![...document.querySelectorAll('.segbtn')].some(b => b.disabled) && st().cap.s.length > 0, 'and unlocked when it is complete, with the capture drawn');
 setVal('#uBaud', '75', 'input');
 check(st().rows.filter(r => r.name === 'byte').map(r => r.hex).join(' ') !== '0x48 0x69', 'a receiver at 75 % of the baud rate decodes something else');
+setVal('#uBaud', '80', 'input');
+{
+  // the dots the page drew, against the RX levels in the capture and the first byte the table shows
+  const s = st(), rx = [...s.cap.s].map(c => (parseInt(c, 16) >> 1) & 1), first = parseInt(s.rows.find(r => r.name === 'byte').hex, 16);
+  const lv = s.dots.slice(0, 9).map(t => rx[t]), got = lv.slice(1).reduce((a, x, j) => a | (x << j), 0);
+  check(s.dots.length >= 9 && s.dots.every(Number.isInteger) && lv[0] === 0 && got === first, `at 80 %, the drawn dots sit on the ticks the receiver read (first byte 0x${first.toString(16)} from the levels under its dots)`);
+}
 setVal('#uBaud', '100', 'input');
 // I2C
 $('.segbtn[data-bus=i2c]').click();
@@ -198,6 +205,8 @@ def main():
         pg.on('pageerror', lambda e: problems.append('script error: %s' % e))
         pg.on('console', lambda m: m.type == 'error' and problems.append('console error: %s' % m.text))
         pg.on('dialog', lambda d: d.accept())
+        csp_watch = "window.__csp = []; document.addEventListener('securitypolicyviolation', e => window.__csp.push(e.violatedDirective + ' ' + e.blockedURI));"
+        pg.add_init_script(csp_watch)
 
         def request(r):
             host = urlparse(r.url).hostname
@@ -214,9 +223,21 @@ def main():
         pg2.add_init_script(FAKE_SERIAL)
         pg2.on('pageerror', lambda e: problems.append('script error (fake serial): %s' % e))
         pg2.on('console', lambda m: m.type == 'error' and problems.append('console error (fake serial): %s' % m.text))
+        pg2.add_init_script(csp_watch)
         pg2.goto(base, wait_until='networkidle')
         results += pg2.evaluate(ODD_LINES)
         results += pg2.evaluate(FLASHER)
+        for name, page in (('main page', pg), ('fake-serial page', pg2)):
+            v = page.evaluate('window.__csp')
+            results.append([v == [] and page.evaluate("!!document.querySelector('meta[http-equiv=Content-Security-Policy]')"),
+                            'the Content-Security-Policy is in force and nothing on the %s broke it%s' % (name, (': ' + ', '.join(v)) if v else '')])
+        pg3 = b.new_page(viewport={'width': 390, 'height': 844}, device_scale_factor=2, is_mobile=True, has_touch=True)
+        pg3.on('pageerror', lambda e: problems.append('script error (phone): %s' % e))
+        pg3.goto(base, wait_until='networkidle')
+        pg3.click('#sim')
+        pg3.wait_for_function("window.busDemo.state().connected", timeout=5000)
+        widths = pg3.evaluate("[document.documentElement.scrollWidth, document.documentElement.clientWidth]")
+        results.append([widths[0] <= widths[1], 'at phone width (390 px) the page does not scroll sideways (page %d px wide)' % widths[0]])
         b.close()
     srv.shutdown()
     print('  %s  fonts loaded locally: %s' % ('ok  ' if fonts else 'FAIL', ', '.join(sorted(set(fonts))) or 'none'))
