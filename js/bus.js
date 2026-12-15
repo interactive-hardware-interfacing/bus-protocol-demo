@@ -324,7 +324,9 @@ export function decodeI2C(scl, sda) {
         fields.push({ t0, t1, row: 1, kind: 'byte', label: byteLabel(v), value: v });
         cur.bytes.push(v);
       }
-      fields.push({ t0: tBits[8] - 1, t1: tBits[8] + 3, row: 1, kind: ack ? 'ack' : 'nack', label: ack ? 'A' : 'N' });
+      // after an address with R, the ninth bit of each data byte is the master's: ACK for "another", NACK for "that was the last"
+      const byMaster = !first && cur.rw === 'R';
+      fields.push({ t0: tBits[8] - 1, t1: tBits[8] + 3, row: 1, kind: ack ? 'ack' : 'nack', label: ack ? 'A' : 'N', byMaster });
       (cur.acks ??= []).push(ack);
       bits = []; tBits = []; first = false;
     }
@@ -368,16 +370,50 @@ export function byteLabel(v) {
 
 // ---- bookkeeping -------------------------------------------------------------------------
 
-/** Bits on the wire per payload byte, and what a real bus would take. */
-export function overhead(bus, { bytes, cfg = { bits: 8, parity: 'N', stop: 1 }, reg = null, op = 'write' }) {
+/**
+ * Bits on the wire per payload byte, and what a real bus would take. For I2C, `clocks` (when
+ * known from the capture's ACKs) replaces the estimate, so a transfer cut short by a NACK
+ * counts only the clocks that actually ran.
+ */
+export function overhead(bus, { bytes, cfg = { bits: 8, parity: 'N', stop: 1 }, reg = null, op = 'write', clocks: ran = null }) {
   if (bus === 'uart') {
     const per = 1 + cfg.bits + (cfg.parity === 'N' ? 0 : 1) + cfg.stop;
     return { wire: per * bytes, payload: cfg.bits * bytes, perByte: per, real: [['9600 baud', per * bytes / 9600], ['115 200 baud', per * bytes / 115200]] };
   }
   if (bus === 'i2c') {
     // START, address + ACK, (register + ACK, repeated START, address + ACK,) data bytes × 9, STOP
-    const clocks = 9 + (reg != null && op === 'read' ? 18 : 0) + 9 * bytes;
+    const clocks = ran ?? 9 + (reg != null && op === 'read' ? 18 : 0) + 9 * bytes;
     return { wire: clocks, payload: 8 * bytes, perByte: 9, real: [['100 kHz', clocks / 100e3], ['400 kHz', clocks / 400e3]] };
   }
   return { wire: 8 * bytes, payload: 8 * bytes, perByte: 8, real: [['1 MHz', 8 * bytes / 1e6], ['20 MHz', 8 * bytes / 20e6]] };
+}
+
+/**
+ * What an I2C capture actually moved, from its ACK letters: the payload bytes that got through
+ * and the SCL clocks that ran. A write sends the address and then data bytes until one is
+ * NACKed; a read sends the address (and, with a register, address + register first), then
+ * clocks in one byte per read byte.
+ */
+export function i2cTally(cap) {
+  const acks = String(cap.acks ?? ''), sentByMaster = acks.length;
+  if (cap.op === 'read') {
+    const got = cap.read ? cap.read.split(' ').length : 0;
+    return { bytes: got, clocks: 9 * (sentByMaster + got) };
+  }
+  return { bytes: [...acks.slice(1)].filter((a) => a === 'A').length, clocks: 9 * sentByMaster };
+}
+
+/** Is `o` a well-formed line from the bus firmware? Anything else is ignored by the page. */
+export function validLine(o) {
+  if (!o || typeof o !== 'object' || typeof o.t !== 'string') return false;
+  const hexStr = (s) => typeof s === 'string' && /^[0-9a-f]*$/i.test(s);
+  if (o.t === 'part') return o.bus in CHANNELS && Number.isInteger(o.from) && o.from >= 0 && hexStr(o.s);
+  if (o.t === 'cap') {
+    if (!(o.bus in CHANNELS) || !hexStr(o.s)) return false;
+    if (o.bus === 'i2c') return typeof o.acks === 'string' && /^[AN]*$/.test(o.acks) && (o.op === 'read' || o.op === 'write') && Number.isInteger(o.addr);
+    if (o.bus === 'spi') return [0, 1, 2, 3].includes(o.mode);
+    return true;
+  }
+  if (o.t === 'scan') return Array.isArray(o.found) && o.found.every(Number.isInteger);
+  return true; // hello, cfg, error and unknown types are handled (or ignored) field by field
 }

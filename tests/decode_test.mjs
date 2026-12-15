@@ -70,5 +70,45 @@ check(B.overhead('uart', { bytes: 2 }).wire === 20 && B.overhead('uart', { bytes
 check(B.overhead('i2c', { bytes: 2 }).wire === 27, 'I2C write of two bytes: 27 clocks (address + 2 bytes, 9 each)');
 check(B.byteLabel(0x41) === "0x41 'A'" && B.byteLabel(0x05) === '0x05', 'byte labels show printable characters only');
 
+console.log('\n## what a capture actually moved (the tiles)');
+{
+  const w = W();
+  const nack = B.simI2CWrite(0x49, [0x01, 0x02], w), t1 = B.i2cTally(nack);
+  check(nack.acks === 'N' && t1.bytes === 0 && t1.clocks === 9, 'NACKed write: 0 payload bytes, 9 clocks (only the address went out)');
+  check(B.overhead('i2c', { bytes: t1.bytes, clocks: t1.clocks }).wire === 9, 'overhead uses the clocks that ran when it is given them');
+  const ok = B.i2cTally(B.simI2CWrite(0x48, [0x01, 0x60, 0xa0], w));
+  check(ok.bytes === 3 && ok.clocks === 36, 'full write of 3 bytes: 3 payload bytes, 36 clocks');
+  const rd = B.i2cTally(B.simI2CRead(0x48, 2, 0, w));
+  check(rd.bytes === 2 && rd.clocks === 45 && rd.clocks === B.overhead('i2c', { bytes: 2, reg: 0, op: 'read' }).wire, 'register read of 2 bytes: 45 clocks, the same as the estimate');
+  const rn = B.i2cTally(B.simI2CRead(0x49, 2, 0, w));
+  check(rn.bytes === 0 && rn.clocks === 9, 'register read from nobody: stops after the address, 9 clocks');
+}
+
+console.log('\n## the master\'s ACK/NACK on reads');
+{
+  const cr = B.simI2CRead(0x48, 2, 0x00, W()), [scl, sda] = B.unpack(cr.s, 2), d = B.decodeI2C(scl, sda);
+  const acks = d.fields.filter((f) => f.kind === 'ack' || f.kind === 'nack');
+  check(acks.map((f) => (f.byMaster ? 'M' : 'D') + f.label).join(' ') === 'DA DA DA MA MN', 'device ACKs address, register, address; then the master ACKs, then NACKs the last byte');
+  const nk = B.simI2CRead(0x49, 1, null, W()), k = B.decodeI2C(...B.unpack(nk.s, 2));
+  check(k.fields.some((f) => f.kind === 'nack' && !f.byMaster), 'a NACK on the address is the device\'s (nobody there), not the master\'s');
+}
+
+console.log('\n## lines from the board the page will use');
+{
+  const good = [
+    { t: 'part', bus: 'uart', from: 0, s: '3333' },
+    B.simI2CRead(0x48, 2, 0, W()), B.simUART([0x48], { bits: 8, parity: 'N', stop: 1 }, W()), B.simSPI(0, [0x9f], W()),
+    { t: 'scan', found: [72] }, { t: 'hello', role: 'bus' }, { t: 'error', msg: 'x' }, { t: 'something-new' },
+  ];
+  check(good.every(B.validLine), 'real lines (and unknown types) pass');
+  const bad = [
+    null, 5, 'cap', {}, { t: 'part', bus: 'cw', from: 0, s: '01' }, { t: 'part', bus: 'uart', from: -1, s: '0' }, { t: 'part', bus: 'uart', from: 0, s: 'zz' },
+    { t: 'cap', bus: 'i2c' }, { t: 'cap', bus: 'i2c', s: '33', acks: 'AX', op: 'read', addr: 72 }, { t: 'cap', bus: 'spi', s: '0', mode: 9 },
+    { t: 'cap', bus: 'uart', s: 7 }, { t: 'scan', found: 'all' },
+  ];
+  const leaked = bad.filter(B.validLine);
+  check(leaked.length === 0, `malformed lines are refused${leaked.length ? ': ' + JSON.stringify(leaked) : ''}`);
+}
+
 console.log(`\n${n - fails} passed, ${fails} failed`);
 process.exit(fails ? 1 : 0);

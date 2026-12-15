@@ -12,8 +12,11 @@ at a time. The page's simulator (`js/sim.js`, `js/bus.js`) follows the same sche
 
 ## Page → board commands
 
-One per line, case-insensitive. **Addresses and registers are hex** (`48`, `0x48`); counts and
-rates are decimal. Byte lists are hex, spaced or run together (`48 69` or `4869`), at most 16.
+One per line, case-insensitive, at most 200 characters (a longer line gets an `error` and is not
+run). **Addresses and registers are hex** (`48`, `0x48`; a register is `00`–`ff`); counts, rates
+and modes are decimal digits only. Byte lists are hex, spaced or run together (`48 69`, `4869` or
+`0x48 0x69`), at most 16; a token is one hex digit or an even number of them, so `486` and `-1`
+are errors.
 
 ```
 HELLO?                       repeat the hello line
@@ -22,7 +25,7 @@ PULLUPS <0|1>                the chip's internal pull-ups on SDA and SCL (defaul
 UARTCFG <5-8> <N|E|O> <1|2>  data bits, parity, stop bits (default 8 N 1)
 UART <hex bytes>             send the bytes on TX, capture TX and RX
 I2CW <addr> <hex bytes>      START, address+W, the bytes, STOP
-I2CR <addr> <n> [reg]        [START, address+W, reg, repeated START,] address+R, n bytes, STOP
+I2CR <addr> <n> [reg]        [START, address+W, reg, repeated START,] address+R, n bytes, STOP (n 1-16, reg 00-ff)
 SPI <mode 0-3> <hex bytes>   CS low, the bytes out on MOSI (MSB first) while MISO is read, CS high
 SCAN                         I²C scan at 100 kHz with the chip's I²C hardware
 ```
@@ -136,8 +139,12 @@ port. It is CircuitPython's raw REPL (the exchange Thonny and mpremote use):
 | interrupt | `\r\x03\x03` (up to 4×, with `\r` and `\x02` fallbacks) | `>>> ` |
 | enter raw | `\r\x01` | `raw REPL; CTRL-B to exit\r\n>` |
 | exec | code in 128-byte chunks, 8 ms apart, then `\x04` | `OK` · stdout · `\x04` · stderr · `\x04` · `>` |
+| write | `code.py.new` in 384-byte `f.write()` chunks, then its size and CRC32 checked on the board | |
+| swap | an existing `code.py` that is not this firmware is renamed `code.py.bak`; then `code.py.new` → `code.py` | `new`, `backed-up` or `replaced-ours` |
 | exit raw | `\r\x02` | `>>> ` |
 | soft reboot | `\x04` at the friendly prompt | boot output until `{"t":"hello"` (15 s max) |
 
-The write is verified by size and CRC32 on the board before the reboot. A bare board (no REPL)
+The write is verified by size and CRC32 on the board before it replaces `code.py`, so an
+interrupted install leaves the old `code.py` in place. If the board does not report itself as a
+XIAO ESP32-C3, the page asks before writing anything. A bare board (no REPL)
 gets CircuitPython first through `flasher/` (esptool-js).

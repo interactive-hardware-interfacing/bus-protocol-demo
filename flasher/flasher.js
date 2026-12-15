@@ -5,10 +5,11 @@
 // LICENSE and NOTICE in this directory, and LICENSES.md at the repo root).
 //
 // Wraps Espressif's esptool-js (Apache-2.0), vendored in vendor/esptool-js/
-// and loaded the first time it is needed; if the local copy is missing it
-// falls back to the same version on jsDelivr. If neither loads, flashing is
-// unavailable and the page says so — esptool.py from a terminal does the
-// same job.
+// and loaded the first time it is needed. There is deliberately no CDN
+// fallback: this code gets the serial port, so it only ever runs from the
+// copy in this repository (checked against the npm release when updated).
+// If it does not load, flashing is unavailable and the page says so —
+// esptool.py from a terminal does the same job.
 //
 // A flash is: user picks the board's bootloader port → connect, detect
 // chip, run the stub → (erase whole flash) → write the .bin at the board's
@@ -18,7 +19,6 @@ import { md5 } from './md5.js';
 
 export const ESPTOOL_VERSION = '0.7.0';                       // keep in step with vendor/esptool-js/VERSION
 export const ESPTOOL_LOCAL = new URL('./vendor/esptool-js/bundle.js', import.meta.url).href;
-export const ESPTOOL_URL = `https://cdn.jsdelivr.net/npm/esptool-js@${ESPTOOL_VERSION}/bundle.js`;
 export const BIN_URL = (boardId, version) => `https://downloads.circuitpython.org/bin/${boardId}/en_US/adafruit-circuitpython-${boardId}-en_US-${version}.bin`;
 
 let esptool = null;
@@ -26,10 +26,7 @@ export let esptoolSource = '';
 export async function loadEsptool() {
   if (esptool) return esptool;
   try { esptool = await import(/* webpackIgnore: true */ ESPTOOL_LOCAL); esptoolSource = 'local'; return esptool; }
-  catch (e1) {
-    try { esptool = await import(/* webpackIgnore: true */ ESPTOOL_URL); esptoolSource = 'cdn'; return esptool; }
-    catch (e2) { throw new Error(`could not load esptool-js (local: ${e1.message || e1}; cdn: ${e2.message || e2}). Flashing needs that library; use esptool.py from a terminal instead.`); }
-  }
+  catch (e) { throw new Error(`could not load esptool-js from ${ESPTOOL_LOCAL} (${e.message || e}). Flashing needs that library; use esptool.py from a terminal instead.`); }
 }
 
 /** adafruit-circuitpython-<board>-<lang>-<version>.bin → { boardId, lang, version }; null if not that shape. */

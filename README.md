@@ -37,7 +37,8 @@ SPI flash on D8/D9/D10/D3. See [`wiring/wiring.md`](wiring/wiring.md).
 
 The page does it: **Firmware** tab → **Install firmware** → pick the port. It writes
 [`firmware/bus/code.py`](firmware/bus/code.py) through CircuitPython's raw REPL, verifies size and
-CRC32 on the board, reboots it and waits for its hello line. A bare board needs CircuitPython
+CRC32 on the board, keeps any other `code.py` it finds as `code.py.bak`, reboots it and waits for
+its hello line. A bare board needs CircuitPython
 once (the same tab flashes it with esptool-js, kept in [`flasher/`](flasher/)).
 
 ## Driving it without the page

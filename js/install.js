@@ -21,6 +21,9 @@ const FIRMWARE = { bus: 'firmware/bus/code.py' };
 // What each role prints once it is up; the install waits for this after the reboot.
 const READY = { bus: /\{"t":"hello"/ };
 const EXPECT_BOARD = /xiao_esp32c3/i;
+const STAGING = 'code.py.new', BACKUP = 'code.py.bak';
+// the first line of this demo's code.py: a code.py starting with it is a previous install, not someone's project
+const OURS = '# code.py — bus-protocol-demo firmware';
 
 /**
  * @param {object} ui   { install, status, bar, log, noRepl, cpFile, cpLoad, cpName, cpFlash }
@@ -79,12 +82,21 @@ export function initInstall(ui, { releaseSerial = async () => {} } = {}) {
         return;
       }
       log(`board ${id.boardId} · CircuitPython ${id.cpVersion} · uid ${id.uid}`, 'ok');
-      if (!EXPECT_BOARD.test(id.boardId)) log(`note: this firmware is written for the XIAO ESP32-C3; the board reports "${id.boardId}". Pins may differ.`, 'warn');
+      if (!EXPECT_BOARD.test(id.boardId || '')) {
+        // the chooser lists every port: this may be someone's other board, running their own code.py
+        log(`this firmware is written for the XIAO ESP32-C3; the board on that port reports "${id.boardId}".`, 'warn');
+        const go = confirm(`The board on that port reports "${id.boardId}", not a XIAO ESP32-C3.\n\nInstall anyway? Its current code.py will be kept as code.py.bak.`);
+        if (!go) { phase('Stopped: nothing was written. Pick the XIAO ESP32-C3\'s port and try again.', 'warn'); return; }
+      }
 
+      // write beside the old file, verify, then swap: an interrupted install leaves code.py as it was,
+      // and someone else's code.py is kept as code.py.bak
       phase('writing code.py…');
       progress(0);
-      await dev.writeText('code.py', text, progress);
+      await dev.writeText(STAGING, text, progress);
       progress(null);
+      const how = await dev.replaceFile(STAGING, 'code.py', { backup: BACKUP, ours: OURS });
+      if (how === 'backed-up') log(`the board's previous code.py is kept as ${BACKUP}`, 'ok');
 
       phase('rebooting the board and watching for its first line…');
       const boot = await dev.reboot({ until: READY[role] });

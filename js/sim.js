@@ -14,6 +14,7 @@
 import { SimWires, simUART, simI2CWrite, simI2CRead, simSPI, TPB, MAX_BYTES } from './bus.js';
 
 const PART_EVERY = 32;
+const MAX_LINE = 200; // the firmware's line buffer: a longer line is refused, never run cut short
 const HELP = 'commands: HELLO? | RATE <n> | PULLUPS <0|1> | UARTCFG <bits> <N|E|O> <stop> | UART <hex> | I2CW <addr> <hex> | I2CR <addr> <n> [reg] | SPI <mode> <hex> | SCAN';
 
 export class SimBoard {
@@ -65,26 +66,37 @@ export class SimBoard {
   }
 
   async _command(line) {
+    const err = (msg) => this._emit({ t: 'error', msg });
+    if (line.length > MAX_LINE) { err(`line too long (at most ${MAX_LINE} characters)`); return; }
     const parts = line.split(/\s+/).filter(Boolean);
     if (!parts.length) return;
-    const op = parts[0].toUpperCase(), err = (msg) => this._emit({ t: 'error', msg });
-    const num = (s) => parseInt(s.toLowerCase().replace(/^0x/, ''), 16); // addresses and registers are hex
+    const op = parts[0].toUpperCase();
+    // the same rules as the firmware's num(), dec() and parse_bytes(): strict, so the simulator
+    // never accepts a command the board would refuse
+    const strip0x = (s) => (/^0x/i.test(s) ? s.slice(2) : s);
+    const num = (s) => { const q = strip0x(s); if (!/^[0-9a-f]+$/i.test(q)) throw new Error(`"${s}" is not a hex number`); return parseInt(q, 16); };
+    const dec = (s) => { if (!/^[0-9]+$/.test(s)) throw new Error(`"${s}" is not a decimal number`); return parseInt(s, 10); };
     const bytes = (ps) => {
       const out = [];
-      for (const p of ps) for (let i = 0; i < p.length; i += 2) { const v = parseInt(p.slice(i, i + 2), 16); if (!Number.isFinite(v)) throw new Error(`invalid hex: ${p}`); out.push(v); }
+      for (const p of ps) {
+        const q = strip0x(p);
+        if (!/^[0-9a-f]+$/i.test(q) || (q.length > 1 && q.length % 2)) throw new Error(`"${p}" is not hex bytes`);
+        if (q.length === 1) out.push(parseInt(q, 16));
+        for (let i = 0; i + 1 < q.length; i += 2) out.push(parseInt(q.slice(i, i + 2), 16));
+      }
       if (out.length > MAX_BYTES) throw new Error(`at most ${MAX_BYTES} bytes`);
       return out;
     };
     try {
       if (op === 'HELLO?') this._hello();
       else if (op === 'RATE' && parts.length === 2) {
-        const r = parseInt(parts[1], 10);
+        const r = dec(parts[1]);
         if (!(r >= 10 && r <= 2000)) throw new Error('rate 10-2000 ticks/s');
         this.rate = r; this._hello('cfg');
       } else if (op === 'PULLUPS' && parts.length === 2 && ['0', '1'].includes(parts[1])) {
         this.internal = parts[1] === '1'; this.w.internal = this.internal; this.w.resolve(); this._hello('cfg');
       } else if (op === 'UARTCFG' && parts.length === 4) {
-        const bits = parseInt(parts[1], 10), parity = parts[2].toUpperCase(), stop = parseInt(parts[3], 10);
+        const bits = dec(parts[1]), parity = parts[2].toUpperCase(), stop = dec(parts[3]);
         if (![5, 6, 7, 8].includes(bits) || !['N', 'E', 'O'].includes(parity) || ![1, 2].includes(stop)) throw new Error('UARTCFG <5-8> <N|E|O> <1|2>');
         this.uart = { bits, parity, stop }; this._hello('cfg');
       } else if (op === 'UART' && parts.length >= 2) {
@@ -96,11 +108,11 @@ export class SimBoard {
         if (!(addr >= 0 && addr <= 0x7f)) throw new Error('7-bit address 0x00-0x7f');
         await this._play(simI2CWrite(addr, bytes(parts.slice(2)), this.w));
       } else if (op === 'I2CR' && (parts.length === 3 || parts.length === 4)) {
-        const addr = num(parts[1]), n = parseInt(parts[2], 10);
-        if (!(addr >= 0 && addr <= 0x7f) || !(n >= 1 && n <= MAX_BYTES)) throw new Error(`I2CR <addr 0x00-0x7f> <n 1-${MAX_BYTES}> [reg]`);
-        await this._play(simI2CRead(addr, n, parts.length === 4 ? num(parts[3]) : null, this.w));
+        const addr = num(parts[1]), n = dec(parts[2]), reg = parts.length === 4 ? num(parts[3]) : null;
+        if (!(addr >= 0 && addr <= 0x7f) || !(n >= 1 && n <= MAX_BYTES) || !(reg == null || (reg >= 0 && reg <= 0xff))) throw new Error(`I2CR <addr 0x00-0x7f> <n 1-${MAX_BYTES}> [reg 0x00-0xff]`);
+        await this._play(simI2CRead(addr, n, reg, this.w));
       } else if (op === 'SPI' && parts.length >= 3) {
-        const mode = parseInt(parts[1], 10);
+        const mode = dec(parts[1]);
         if (![0, 1, 2, 3].includes(mode)) throw new Error('SPI mode 0-3');
         await this._play(simSPI(mode, bytes(parts.slice(2)), this.w));
       } else if (op === 'SCAN') {

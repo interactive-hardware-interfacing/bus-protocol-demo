@@ -263,7 +263,7 @@
     <li>Jumper wires. For a first session, two jumpers are enough: D6 to D7 (UART) and D10 to D9 (SPI).</li>
     <li>Any 3.3 V I²C breakout: a TMP102 at 0x48 matches the simulator; any other works with <b>Scan the bus</b> and its own address.</li>
     <li>Two 4.7 kΩ resistors for the I²C pull-ups (many breakouts already have them).</li>
-    <li>Optional: a 3.3 V SPI flash breakout (W25Q-series) to read a real JEDEC ID; LEDs with 1 kΩ resistors on the lines, to watch the bits go by.</li>
+    <li>Optional: a 3.3 V SPI flash breakout (W25Q-series) to read a real JEDEC ID; LEDs with 1 kΩ resistors on the lines, to watch the bits go by (not to GND on D9, the boot pin, and on SDA/SCL only with the 4.7 kΩ pull-ups: see the wiring notes).</li>
   </ul>
 
   <h3>Things that bite</h3>

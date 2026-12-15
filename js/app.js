@@ -13,7 +13,7 @@ import { SimBoard } from './sim.js';
 import { initViews } from './views.js';
 import { initInstall } from './install.js';
 import { initPresenter } from './presenter.js';
-import { TPB, CHANNELS, unpack, parseHex, textBytes, hex2, decodeUART, decodeI2C, decodeSPI, overhead } from './bus.js';
+import { TPB, CHANNELS, unpack, parseHex, textBytes, hex2, decodeUART, decodeI2C, decodeSPI, overhead, i2cTally, validLine } from './bus.js';
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
@@ -24,9 +24,17 @@ function log(t) { logEl.textContent += t; if (logEl.textContent.length > 20000) 
 let board = null, simulated = false, bus = 'uart';
 let cap = null;          // the capture being shown: { bus, s, ...meta } (s grows while parts arrive)
 let live = false;        // parts are still arriving
+let foreign = '';        // the role a board announced if it is not this demo's firmware ('' = ours, or not known yet)
+
+/** The bus buttons are locked while a capture arrives: the diagram is drawn for the capture's bus. */
+function setLive(on) {
+  live = on;
+  for (const btn of $$('.segbtn')) btn.disabled = on;
+}
 
 // ---- bus picker -----------------------------------------------------------------------------
 function setBus(b) {
+  if (!(b in CHANNELS)) return;
   bus = b;
   for (const btn of $$('.segbtn')) btn.setAttribute('aria-pressed', String(btn.dataset.bus === b));
   for (const f of $$('.busform')) f.hidden = f.dataset.for !== b;
@@ -111,20 +119,30 @@ for (const id of ['#wLoop', '#wPull', '#wAddr', '#wSpi', '#wGlitch']) $(id).addE
 
 // ---- lines from the board -----------------------------------------------------------------
 function onLine(o) {
+  if (!validLine(o)) { log('[ignored a line the page does not understand]\n'); return; }
+  if (o.t === 'hello' && typeof o.role === 'string' && o.role !== 'bus') {
+    foreign = o.role;
+    setStatus(`This board runs another demo's firmware (role "${o.role}"). Put this demo's firmware on it from the Firmware tab.`);
+    return;
+  }
+  if (o.t === 'hello') foreign = '';
+  if (foreign) return; // lines from another demo's firmware are not ours to draw
   if (o.t === 'hello' || o.t === 'cfg') {
-    if (o.rate && +o.rate !== rate()) { $('#rate').value = o.rate; showRate(); }
+    const r = Number.isInteger(o.rate) ? o.rate : null;
+    if (r && r !== rate()) { $('#rate').value = r; showRate(); }
     if (typeof o.pullups === 'boolean') $('#iPull').checked = o.pullups;
-    setStatus(`${o.simulated ? 'Simulator' : 'Board'} ready · ${o.rate} ticks/s`, true);
+    setStatus(`${o.simulated ? 'Simulator' : 'Board'} ready${r ? ` · ${r} ticks/s` : ''}`, true);
     return;
   }
   if (o.t === 'part') {
-    if (!live || !cap || cap.bus !== o.bus) { cap = { bus: o.bus, s: '' }; live = true; if (o.bus !== bus) setBus(o.bus); }
+    // a part from tick 0 always starts a new capture (even if the last one's cap line was lost)
+    if (!live || !cap || cap.bus !== o.bus || o.from === 0) { cap = { bus: o.bus, s: '' }; setLive(true); if (o.bus !== bus) setBus(o.bus); }
     if (o.from === cap.s.length) cap.s += o.s;
     render();
     return;
   }
   if (o.t === 'cap') {
-    live = false; cap = o;
+    setLive(false); cap = o;
     if (o.bus !== bus) setBus(o.bus);
     render();
     const what = o.bus === 'i2c' ? `${o.op} 0x${hex2(o.addr)}: ${o.acks.replace(/A/g, 'ACK ').replace(/N/g, 'NACK ').trim()}${o.read ? ` · read ${o.read}` : ''}` : o.bus === 'spi' ? `mode ${o.mode}: sent ${o.sent} · got ${o.read}` : `sent ${o.sent} (${o.cfg})`;
@@ -132,7 +150,7 @@ function onLine(o) {
     return;
   }
   if (o.t === 'scan') { $('#sendStatus').textContent = o.found.length ? `found: ${o.found.map((a) => '0x' + hex2(a)).join(', ')}` : 'nothing answered'; return; }
-  if (o.t === 'error') { $('#sendStatus').textContent = o.msg; }
+  if (o.t === 'error') { setLive(false); $('#sendStatus').textContent = String(o.msg ?? 'error'); }
 }
 
 // ---- connect -------------------------------------------------------------------------------
@@ -142,7 +160,7 @@ function setConnected(on) {
   $('#simWiring').hidden = !(on && simulated);
 }
 async function start(b, sim) {
-  board = b; simulated = sim;
+  board = b; simulated = sim; foreign = '';
   b.onLine = onLine; b.onRaw = (t) => log(t); b.onClose = (e) => { log(`[closed] ${e?.message ?? ''}\n`); stop(); };
   try { await b.connect(); } catch (e) { log(`[error] ${e.message}\n`); board = null; setStatus(e.message); return; }
   setConnected(true); wiring();
@@ -151,7 +169,7 @@ async function start(b, sim) {
   await command(`UARTCFG ${uartCfg().bits} ${uartCfg().parity} ${uartCfg().stop}`);
 }
 async function stop() {
-  const b = board; board = null; simulated = false; live = false;
+  const b = board; board = null; simulated = false; setLive(false); foreign = '';
   try { await b?.disconnect(); } catch {}
   setConnected(false); setStatus('Not connected');
 }
@@ -233,7 +251,8 @@ function render() {
   const K = KIND();
   for (const f of d.fields) {
     if (f.kind === 'bit' && zoom < 3) continue;
-    const x0 = X(f.t0), x1 = X(f.t1), y = TOP + f.row * ROW - 6, h = 13, c = K[f.kind] ?? cssVar('--muted');
+    // the master's NACK after the last byte it reads is how a read ends, not a fault: no error colour
+    const x0 = X(f.t0), x1 = X(f.t1), y = TOP + f.row * ROW - 6, h = 13, c = f.byMaster && f.kind === 'nack' ? cssVar('--muted') : K[f.kind] ?? cssVar('--muted');
     if (f.kind === 'bit') { ctx.fillStyle = cssVar('--faint'); ctx.textAlign = 'center'; ctx.font = `10px ${cssVar('--mono')}`; ctx.fillText(f.label, (x0 + x1) / 2, TOP + f.row * ROW + ROW - 4); ctx.font = `12px ${cssVar('--mono')}`; continue; }
     ctx.globalAlpha = 0.18; ctx.fillStyle = c; ctx.fillRect(x0 + 1, y - h / 2, Math.max(2, x1 - x0 - 2), h); ctx.globalAlpha = 1;
     ctx.strokeStyle = c; ctx.lineWidth = 1; ctx.strokeRect(x0 + 1.5, y - h / 2 + 0.5, Math.max(1, x1 - x0 - 3), h - 1);
@@ -265,8 +284,8 @@ function rows(d) {
     if (f.kind === 'start' && bus === 'i2c') note = 'SDA falls while SCL is high';
     if (f.kind === 'stopcond' && bus === 'i2c') note = 'SDA rises while SCL is high';
     if (f.kind === 'rw') note = f.label === 'R' ? 'the device will talk' : 'the master will talk';
-    if (f.kind === 'ack') note = 'the receiver pulled SDA low';
-    if (f.kind === 'nack') note = 'nobody pulled SDA low';
+    if (f.kind === 'ack') note = f.byMaster ? 'the master pulled SDA low: send another byte' : 'the receiver pulled SDA low';
+    if (f.kind === 'nack') note = f.byMaster ? 'the master let SDA go: that was the last byte (this ends a read; not an error)' : 'nobody pulled SDA low';
     if (f.kind === 'error' && f.label === 'framing') note = 'stop bit read as 0: wrong baud rate?';
     if (f.kind === 'error' && f.label === 'P✗') note = 'parity does not match';
     if (f.kind === 'byte' && bus === 'spi') note = f.row === 1 ? 'MOSI (master → device)' : 'MISO (device → master)';
@@ -287,7 +306,7 @@ function stats(d) {
   if (!d || !cap || live) { for (const id of ['#stBytes', '#stWire', '#stEff', '#stReal']) $(id).textContent = '—'; return; }
   let bytes, o;
   if (cap.bus === 'uart') { bytes = cap.sent ? cap.sent.split(' ').length : 0; o = overhead('uart', { bytes, cfg: d.cfg }); $('#stWireK').textContent = 'bits on the wire'; }
-  else if (cap.bus === 'i2c') { bytes = cap.op === 'read' ? (cap.read ? cap.read.split(' ').length : 0) : (cap.sent ? cap.sent.split(' ').length : 0); o = overhead('i2c', { bytes, reg: cap.reg ?? null, op: cap.op }); $('#stWireK').textContent = 'clocks on SCL'; }
+  else if (cap.bus === 'i2c') { const tally = i2cTally(cap); bytes = tally.bytes; o = overhead('i2c', { bytes, clocks: tally.clocks }); $('#stWireK').textContent = 'clocks on SCL'; }
   else { bytes = cap.sent ? cap.sent.split(' ').length : 0; o = overhead('spi', { bytes }); $('#stWireK').textContent = 'clocks on SCK (each way)'; }
   $('#stBytes').textContent = String(bytes);
   $('#stWire').textContent = String(o.wire);

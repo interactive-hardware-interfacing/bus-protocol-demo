@@ -10,7 +10,7 @@ import { execFileSync } from 'node:child_process';
 
 const root = resolve(dirname(new URL(import.meta.url).pathname), '..');
 const walk = d => readdirSync(d).filter(f => f !== '.git' && f !== 'node_modules').flatMap(f => { const p = join(d, f); return statSync(p).isDirectory() ? walk(p) : [p]; });
-const files = walk(join(root, 'js')).filter(f => f.endsWith('.js'));
+const files = [...walk(join(root, 'js')), ...walk(join(root, 'flasher')).filter(f => !f.includes('/vendor/'))].filter(f => f.endsWith('.js'));
 const html = readFileSync(join(root, 'index.html'), 'utf8');
 const ids = new Set([...html.matchAll(/\bid="([^"]+)"/g)].map(m => m[1]));
 let bad = 0;
@@ -21,6 +21,9 @@ for (const f of files) {
   for (const m of src.matchAll(/(?:import|from)\s*\(?\s*['"](\.{1,2}\/[^'"]+)['"]/g)) {
     if (!existsSync(resolve(dirname(f), m[1]))) { console.error(`✗ ${f}: import ${m[1]} not found`); bad++; }
   }
+  // no code from another site, static or dynamic: the installer and flasher get the serial port
+  for (const m of src.matchAll(/(?:import\s*\(|from\s+|import\s+)[^;\n]*?['"`](https?:\/\/[^'"`]+)/g)) { console.error(`✗ ${f}: imports ${m[1]} from another site`); bad++; }
+  for (const m of src.matchAll(/^\s*(?:export\s+)?const\s+\w+\s*=\s*['"`](https?:\/\/[^'"`]+\.m?js)['"`]/gm)) { console.error(`✗ ${f}: names a script on another site (${m[1]})`); bad++; }
   if (f.includes('/flasher/')) continue;
   for (const m of src.matchAll(/\$\('#([\w-]+)'\)/g)) {
     if (!ids.has(m[1])) { console.error(`✗ ${f}: #${m[1]} is not in index.html`); bad++; }

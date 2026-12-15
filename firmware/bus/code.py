@@ -120,15 +120,18 @@ class Capture:
         self.next = time.monotonic_ns()
         self.period = 1_000_000_000 // RATE
 
-    def tick(self, mask):
-        # wait out the rest of this tick, then record what the wires read
+    def tick(self, read):
+        # the outputs are already set: wait out the rest of this tick, THEN read the wires, so a
+        # slow edge (a weak pull-up, a long wire) has the whole tick to settle, as PROTOCOL.md says
         self.next += self.period
         while time.monotonic_ns() < self.next:
             pass
+        mask = read()
         self.s.append("0123456789abcdef"[mask])
         if len(self.s) - self.sent >= PART_EVERY:
             emit({"t": "part", "bus": self.bus, "from": self.sent, "s": "".join(self.s[self.sent:])})
             self.sent = len(self.s)
+        return mask
 
     def text(self):
         return "".join(self.s)
@@ -152,7 +155,7 @@ def uart(data):
 
     def level(v):
         uart_tx.value = bool(v)
-        cap.tick((1 if v else 0) | (2 if uart_rx.value else 0))
+        cap.tick(lambda: (1 if v else 0) | (2 if uart_rx.value else 0))
 
     for _ in range(2 * TPB):  # idle before
         level(1)
@@ -177,8 +180,8 @@ class I2CMaster:
     def t(self, c, d):
         scl.set(c)
         sda.set(d)
-        self.cap.tick((1 if scl.value else 0) | (2 if sda.value else 0))
-        return sda.value
+        mask = self.cap.tick(lambda: (1 if scl.value else 0) | (2 if sda.value else 0))
+        return bool(mask & 2)
 
     def idle(self, n=TPB):
         for _ in range(n):
@@ -295,15 +298,14 @@ def spi(mode, data):
     state = {"sck": cpol, "mosi": 0, "cs": 1}
 
     def t(**kw):
-        # sample MISO just before moving the clock, as a flip-flop does: a bit the device
-        # changes on this very edge is too late for it
+        # sample MISO just before moving the clock (that is, at the end of the previous tick), as a
+        # flip-flop does: a bit the device changes on this very edge is too late for it
         before = 1 if miso.value else 0
         state.update(kw)
         sck.value = bool(state["sck"])   # this order (SCK, MOSI, CS) is part of the schedule
         mosi.value = bool(state["mosi"])
         cs.value = bool(state["cs"])
-        m = miso.value
-        cap.tick(state["sck"] | (state["mosi"] << 1) | ((1 if m else 0) << 2) | (state["cs"] << 3))
+        cap.tick(lambda: state["sck"] | (state["mosi"] << 1) | ((1 if miso.value else 0) << 2) | (state["cs"] << 3))
         return before
 
     idle, active = cpol, 1 - cpol
@@ -341,12 +343,25 @@ def hexs(bs):
     return " ".join("%02x" % b for b in bs)
 
 
+HEXDIGITS = "0123456789abcdef"
+
+
+def is_hex(s):
+    return len(s) > 0 and all(c in HEXDIGITS for c in s.lower())
+
+
 def parse_bytes(parts):
+    """Hex bytes, spaced or run together: "48 65 6c", "48656c", "0x48 0x65"; a lone digit is one byte.
+    Anything else (a sign, an odd run like "486", a stray letter) is an error, not a guess."""
     out = []
     for p in parts:
-        for i in range(0, len(p), 2):  # "48656c" or "48 65 6c" both work
-            v = int(p[i:i + 2], 16)
-            out.append(v)
+        q = p[2:] if p.lower().startswith("0x") else p
+        if not is_hex(q) or (len(q) > 1 and len(q) % 2):
+            raise ValueError('"%s" is not hex bytes' % p)
+        if len(q) == 1:
+            out.append(int(q, 16))
+        for i in range(0, len(q) - 1, 2):
+            out.append(int(q[i:i + 2], 16))
     if len(out) > MAX_BYTES:
         raise ValueError("at most %d bytes" % MAX_BYTES)
     return out
@@ -354,8 +369,17 @@ def parse_bytes(parts):
 
 def num(s):
     """Addresses and registers are hex, with or without 0x: 48, 0x48 and 0X48 are all 72."""
-    s = s.lower()
-    return int(s[2:] if s.startswith("0x") else s, 16)
+    q = s[2:] if s.lower().startswith("0x") else s
+    if not is_hex(q):
+        raise ValueError('"%s" is not a hex number' % s)
+    return int(q, 16)
+
+
+def dec(s):
+    """Counts, rates, modes: decimal digits only (no sign, no point)."""
+    if not s or not all(c in "0123456789" for c in s):
+        raise ValueError('"%s" is not a decimal number' % s)
+    return int(s)
 
 
 def command(line):
@@ -368,7 +392,7 @@ def command(line):
         if op == "HELLO?":
             hello()
         elif op == "RATE" and len(parts) == 2:
-            r = int(parts[1])
+            r = dec(parts[1])
             if not 10 <= r <= 2000:
                 raise ValueError("rate 10-2000 ticks/s")
             RATE = r
@@ -380,7 +404,7 @@ def command(line):
                     line_.release()
             hello("cfg")
         elif op == "UARTCFG" and len(parts) == 4:
-            bits, par, stop = int(parts[1]), parts[2].upper(), int(parts[3])
+            bits, par, stop = dec(parts[1]), parts[2].upper(), dec(parts[3])
             if bits not in (5, 6, 7, 8) or par not in ("N", "E", "O") or stop not in (1, 2):
                 raise ValueError("UARTCFG <5-8> <N|E|O> <1|2>")
             UART_CFG.update(bits=bits, parity=par, stop=stop)
@@ -396,12 +420,13 @@ def command(line):
                 raise ValueError("7-bit address 0x00-0x7f")
             i2c_write(addr, parse_bytes(parts[2:]))
         elif op == "I2CR" and len(parts) in (3, 4):
-            addr, n = num(parts[1]), int(parts[2])
-            if not 0 <= addr <= 0x7F or not 1 <= n <= MAX_BYTES:
-                raise ValueError("I2CR <addr 0x00-0x7f> <n 1-%d> [reg]" % MAX_BYTES)
-            i2c_read(addr, n, num(parts[3]) if len(parts) == 4 else None)
+            addr, n = num(parts[1]), dec(parts[2])
+            reg = num(parts[3]) if len(parts) == 4 else None
+            if not 0 <= addr <= 0x7F or not 1 <= n <= MAX_BYTES or not (reg is None or 0 <= reg <= 0xFF):
+                raise ValueError("I2CR <addr 0x00-0x7f> <n 1-%d> [reg 0x00-0xff]" % MAX_BYTES)
+            i2c_read(addr, n, reg)
         elif op == "SPI" and len(parts) >= 3:
-            mode = int(parts[1])
+            mode = dec(parts[1])
             if mode not in (0, 1, 2, 3):
                 raise ValueError("SPI mode 0-3")
             spi(mode, parse_bytes(parts[2:]))
@@ -411,20 +436,31 @@ def command(line):
             emit({"t": "error", "msg": "commands: HELLO? | RATE <n> | PULLUPS <0|1> | UARTCFG <bits> <N|E|O> <stop> | UART <hex> | I2CW <addr> <hex> | I2CR <addr> <n> [reg] | SPI <mode> <hex> | SCAN"})
     except ValueError as ex:
         emit({"t": "error", "msg": str(ex)})
+    except Exception as ex:  # anything else is a bug, but it must not stop the firmware (Ctrl-C still does)
+        emit({"t": "error", "msg": "%s: %s" % (type(ex).__name__, ex)})
+
+
+MAX_LINE = 200
 
 
 def main():
     hello()
     line = ""
+    too_long = False
     while True:
         while supervisor.runtime.serial_bytes_available:
             c = sys.stdin.read(1)
             if c in "\r\n":
-                if line.strip():
+                if too_long:  # never run the front of a line that was cut off
+                    emit({"t": "error", "msg": "line too long (at most %d characters)" % MAX_LINE})
+                elif line.strip():
                     command(line.strip())
                 line = ""
-            elif len(line) < 200:
+                too_long = False
+            elif len(line) < MAX_LINE:
                 line += c
+            else:
+                too_long = True
         time.sleep(0.001)
 
 

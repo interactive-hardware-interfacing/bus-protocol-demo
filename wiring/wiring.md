@@ -58,5 +58,14 @@ Remove the D10–D9 loopback jumper first.
 
 ## Optional: LEDs on the lines
 
-An LED and 1 kΩ resistor from any line to GND shows its level as the bits go by at 50 bits a
-second. On the I²C lines this loads the pull-ups: use 10 kΩ with a bright LED, or skip SDA/SCL.
+An LED and 1 kΩ resistor from a line to GND shows its level as the bits go by at 50 bits a
+second. Good lines for it: D6 (UART TX), D10 (MOSI), D8 (SCK) and D3 (CS), which the board
+drives hard.
+
+- **Not on D9 (MISO).** D9 is the BOOT strapping pin: at reset only a weak pull-up holds it high,
+  and an LED to GND can drag it low enough that the board starts in its bootloader instead of
+  running the demo. If you want to see MISO, use an LED from 3V3 through 1 kΩ to D9 (it lights
+  when the line is low), or add it after the board has booted.
+- **On SDA/SCL only with the external 4.7 kΩ pull-ups fitted**, and then through 10 kΩ with a
+  bright LED. On the internal pull-ups alone (about 45 kΩ) an LED holds the line near its own
+  forward voltage, which reads as 0: every transfer fails.

@@ -221,6 +221,7 @@ body.presenter button.small { font-size: 16px; }
 .segbtn + .segbtn { border-left: 1px solid var(--line-strong); }
 .segbtn[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); }
 .segbtn:hover:not(:disabled) { transform: none; }
+.segbtn[aria-pressed="true"]:disabled { opacity: 1; } /* locked while a capture arrives: keep the current bus legible */
 #rate { width: 180px; }
 .rateout { color: var(--yellow); font-size: 14px; min-width: 7em; }
 

@@ -56,7 +56,8 @@ export class Bridge {
               if (!line) continue;
               let obj;
               try { obj = JSON.parse(line); } catch { continue; } // skip junk/partials
-              this.onLine(obj);
+              // a line the page cannot handle must not end the session: only port errors do that
+              try { this.onLine(obj); } catch (e) { console.warn('bridge: line not handled', line, e); }
             }
             if (buf.length > 1 << 20) buf = buf.slice(-65536); // runaway guard
           }

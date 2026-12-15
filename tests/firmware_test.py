@@ -90,6 +90,68 @@ check(any(o["t"] == "error" for o in sc) and [o for o in sc if o["t"] == "scan"]
 parts = [o for o in run({}, ["UART 48 69"]) if o["t"] == "part"]
 check(len(parts) >= 2 and all(len(p["s"]) == 32 for p in parts), "part lines stream 32 ticks at a time while a capture runs")
 
+bad = by["bad commands are refused, word for word the same"]
+check(len(bad) == 13 and all(o["t"] == "error" for o in bad), "signs, odd hex runs, stray letters, decimals and registers above ff are refused")
+check(all(o["t"] == "cap" for o in by["hex forms the board accepts"]), "0x prefixes, run-together bytes and a lone digit are still accepted")
+check(by["hex forms the board accepts"][4].get("reg") == 0xFF, "register ff is the top of the range")
+
+
+def run_lines(raw):
+    """Feed raw serial input through main(), the way the board reads it, and return its lines."""
+    w = busworld.World()
+    fw = load(w)
+    import types as _t
+    stdin = io.StringIO(raw)
+    fw.sys = _t.SimpleNamespace(stdin=stdin, stdout=_t.SimpleNamespace(write=lambda t: sys.stdout.write(t)))
+
+    class Runtime:
+        @property
+        def serial_bytes_available(self):
+            return stdin.tell() < len(raw)
+    fw.supervisor = _t.SimpleNamespace(runtime=Runtime())
+
+    class Done(Exception):
+        pass
+
+    def sleep(_):
+        if stdin.tell() >= len(raw):
+            raise Done()
+    fw.time.sleep = sleep
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        try:
+            fw.main()
+        except Done:
+            pass
+    return [json.loads(l) for l in buf.getvalue().splitlines() if l.startswith("{")]
+
+
+long = "UART " + "48 " * 70  # over 200 characters; its first 200 would be a valid-looking command
+out = run_lines(long + "\nHELLO?\n")
+check([o["t"] for o in out] == ["hello", "error", "hello"] and "too long" in out[1]["msg"], "a line over 200 characters is refused, not run cut short; the next line works")
+
+# every read of the wires comes after that tick's wait, not straight after setting the outputs
+events = []
+w = busworld.World()
+fw = load(w)
+clock = fw.time.monotonic_ns
+fw.time.monotonic_ns = lambda: (events.append("C"), clock())[1]
+drive, read = w.drive, w.read
+w.drive = lambda pin, level: (events.append("D"), drive(pin, level))[1]
+w.read = lambda pin: (events.append("R"), read(pin))[1]
+with contextlib.redirect_stdout(io.StringIO()):
+    for c in ["UART 48", "I2CR 48 2 00", "SPI 0 9f 00", "SPI 1 9f 00"]:
+        fw.command(c)
+early, since_drive_waited = 0, True
+for e in events:
+    if e == "D":
+        since_drive_waited = False
+    elif e == "C":
+        since_drive_waited = True
+    elif e == "R" and not since_drive_waited:
+        early += 1
+check(early == 0 and events.count("R") > 100, "every pin read waits out its tick first (%d early reads of %d)" % (early, events.count("R")))
+
 print("\n## firmware against the page's simulator")
 node = shutil.which("node")
 if not node:
@@ -100,12 +162,36 @@ else:
         a, b = caps(fw_out[c["name"]]), sim[c["name"]]
         same = len(a) == len(b) and all(
             x["t"] == y["t"] and x.get("s") == y.get("s") and x.get("acks") == y.get("acks") and x.get("read") == y.get("read")
+            and x.get("msg") == y.get("msg")
             for x, y in zip(a, b))
         if not same and a and b:
             sa, sb = a[0].get("s", ""), b[0].get("s", "")
             k = next((i for i in range(min(len(sa), len(sb))) if sa[i] != sb[i]), min(len(sa), len(sb)))
             print("        firmware %s…  sim %s…  (first difference at tick %d of %d / %d)" % (sa[k:k + 12], sb[k:k + 12], k, len(sa), len(sb)))
         check(same, "%s: same capture tick for tick" % c["name"])
+
+print("\n## installing: the Python the page runs on the board to put code.py in place")
+if not node:
+    print("  skip  node not found")
+else:
+    import tempfile
+    snippet = subprocess.check_output([node, "--input-type=module", "-e",
+        "const m = await import(process.argv[1]); process.stdout.write(m.replaceSnippet('code.py.new', 'code.py', 'code.py.bak', '# code.py \u2014 bus-protocol-demo firmware'))",
+        "file://" + os.path.join(HERE, "..", "js", "device", "repl-device.js")], text=True)
+    ours_v1, ours_v2, theirs = "# code.py \u2014 bus-protocol-demo firmware v1\n", "# code.py \u2014 bus-protocol-demo firmware v2\n", "print('my project')\n"
+    for name, before, bak_before, want, want_bak in [
+        ("empty board", None, None, "new", None),
+        ("someone's own code.py", theirs, None, "backed-up", theirs),
+        ("someone's code.py, and an old backup", theirs, "old\n", "backed-up", theirs),
+        ("a previous install of this firmware", ours_v1, "keep\n", "replaced-ours", "keep\n"),
+    ]:
+        with tempfile.TemporaryDirectory() as d:
+            put = lambda f, t: t is not None and open(os.path.join(d, f), "w", encoding="utf-8").write(t)
+            put("code.py.new", ours_v2); put("code.py", before); put("code.py.bak", bak_before)
+            got = subprocess.check_output([sys.executable, "-I", "-c", snippet], cwd=d, text=True).strip()
+            read = lambda f: open(os.path.join(d, f), encoding="utf-8").read() if os.path.exists(os.path.join(d, f)) else None
+            check(got == want and read("code.py") == ours_v2 and read("code.py.bak") == want_bak and read("code.py.new") is None,
+                  "%s: %s, new code.py in place, backup %s" % (name, want, "kept" if want_bak == theirs else "untouched" if want_bak else "none"))
 
 print("\n%d problem(s)" % len(failures) if failures else "\nfirmware checks passed")
 sys.exit(1 if failures else 0)

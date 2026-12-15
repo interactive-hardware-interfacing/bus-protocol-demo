@@ -15,6 +15,10 @@
     { "name": "SPI flash ID, mode 2 (nor mode 2)", "world": {}, "cmds": ["SPI 2 9f 00 00 00"] },
     { "name": "SPI flash ID, mode 3", "world": {}, "cmds": ["SPI 3 9f 00 00 00"] },
     { "name": "SPI loopback jumper", "world": { "spi_dev": "loopback" }, "cmds": ["SPI 0 12 34"] },
-    { "name": "SPI with nothing on MISO", "world": { "spi_dev": "none" }, "cmds": ["SPI 3 05 00"] }
+    { "name": "SPI with nothing on MISO", "world": { "spi_dev": "none" }, "cmds": ["SPI 3 05 00"] },
+    { "name": "bad commands are refused, word for word the same", "world": {},
+      "cmds": ["UART -1", "UART 486", "UART 4g", "SPI 0 -f", "SPI 1.5 00", "I2CR 48zz 2", "I2CR 48 2 1ff", "I2CR 48 2 -1",
+               "I2CR 48 +2", "RATE 200x", "RATE +300", "UARTCFG 8.5 N 1", "UART"] },
+    { "name": "hex forms the board accepts", "world": {}, "cmds": ["UART 0x48 0X69", "UART 4869", "UART 5", "I2CR 0x48 2 0x00", "I2CR 48 1 ff"] }
   ]
 }

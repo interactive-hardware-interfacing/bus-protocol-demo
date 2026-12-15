@@ -57,6 +57,13 @@ check(await send(), 'UART capture arrives (part lines, then the cap line)');
 const bytes = st().rows.filter(r => r.name === 'byte').map(r => r.hex).join(' ');
 check(bytes === '0x48 0x69', 'UART decodes "Hi" as 0x48 0x69 (got ' + bytes + ')');
 check($('#stEff').textContent === '80 %', 'UART 8N1 efficiency reads 80 %');
+// the bus buttons are locked while a capture arrives, and unlocked after
+$('#send').click(); await until(() => st().live, 2000);
+const locked = [...document.querySelectorAll('.segbtn')].every(b => b.disabled);
+$('.segbtn[data-bus=spi]').click();
+check(locked && document.querySelector('.segbtn[aria-pressed=true]').dataset.bus === 'uart', 'bus buttons are locked while a capture arrives (clicking SPI does nothing)');
+await until(() => st().cap && !st().live, 15000);
+check(![...document.querySelectorAll('.segbtn')].some(b => b.disabled) && st().cap.s.length > 0, 'and unlocked when it is complete, with the capture drawn');
 setVal('#uBaud', '75', 'input');
 check(st().rows.filter(r => r.name === 'byte').map(r => r.hex).join(' ') !== '0x48 0x69', 'a receiver at 75 % of the baud rate decodes something else');
 setVal('#uBaud', '100', 'input');
@@ -65,9 +72,15 @@ $('.segbtn[data-bus=i2c]').click();
 check(await send(), 'I2C read arrives');
 check(/ACK ACK ACK · read 19 40/.test($('#sendStatus').textContent), 'I2C read of register 0 gets 19 40, all ACKed');
 check(st().rows.some(r => r.name === 'repeated START') && st().rows.filter(r => r.name === 'NACK').length === 1, 'the decoder finds the repeated START and the final NACK');
+check(/the master let SDA go: that was the last byte/.test(st().rows.find(r => r.name === 'NACK').note), "the read's final NACK is explained as the master's, not as a fault");
 setVal('#iAddr', '49', 'input');
 check(await send(), 'I2C read from an empty address arrives');
 check(st().rows.some(r => r.name === 'NACK') && /NACK/.test($('#sendStatus').textContent), 'nobody at 0x49: NACK');
+check(/nobody pulled SDA low/.test(st().rows.find(r => r.name === 'NACK').note), 'a NACK on the address is explained as nobody answering');
+setVal('#iOp', 'write'); setVal('#iData', '01 02', 'input');
+check(await send(), 'I2C write to an empty address arrives');
+check($('#stBytes').textContent === '0' && $('#stWire').textContent === '9', 'NACKed write: the tiles count 0 bytes and 9 clocks, what actually ran (got ' + $('#stBytes').textContent + ', ' + $('#stWire').textContent + ')');
+setVal('#iOp', 'read');
 setVal('#iAddr', '48', 'input');
 $('#scan').click();
 check(await until(() => /found: 0x48/.test($('#sendStatus').textContent)), 'Scan finds 0x48');
@@ -86,9 +99,50 @@ check(!/got ff ef 40 18/.test($('#sendStatus').textContent), 'mode 1: the flash 
 // typed command and the CSV buttons
 $('#logcmd').value = 'SPI 3 9f 00 00 00'; $('#logsend').click();
 check(await until(() => /mode 3: sent 9f 00 00 00 · got ff ef 40 18/.test($('#sendStatus').textContent), 15000), 'a command typed in the serial log works (mode 3)');
+$('#logcmd').value = 'I2CR 48 2 1ff'; $('#logsend').click();
+check(await until(() => /reg 0x00-0xff/.test($('#sendStatus').textContent)), 'the simulator refuses a register above ff, as the board does');
 check(!$('#csvTicks').disabled && !$('#csvFields').disabled, 'CSV exports enabled once a capture is complete');
 $('#disconnect').click(); await w(200);
 check($('#send').disabled && $('#simWiring').hidden, 'disconnect disables Send and hides the simulated wiring');
+return out;
+})()
+"""
+
+
+# A pretend serial port, so the page can be fed lines no simulator would send: a board running
+# another demo's firmware, and lines with fields missing. None of it may end the session.
+FAKE_SERIAL = r"""
+(() => {
+  let push;
+  const readable = new ReadableStream({ start(c) { push = t => c.enqueue(new TextEncoder().encode(t)); } });
+  window.__push = t => push(t);
+  const writable = new WritableStream({ write() {} });
+  const port = { open: async () => {}, close: async () => { window.__closed = true; }, readable, writable, getInfo: () => ({}) };
+  Object.defineProperty(navigator, 'serial', { value: { requestPort: async () => port, getPorts: async () => [port] } });
+})();
+"""
+
+ODD_LINES = r"""
+(async () => {
+const w = ms => new Promise(r => setTimeout(r, ms));
+const $ = s => document.querySelector(s);
+const out = [], check = (ok, what) => out.push([!!ok, what]);
+const st = () => window.busDemo.state();
+$('#connect').click(); await w(300);
+window.__push('{"t":"hello","role":"bus","proto":1,"rate":200,"tpb":4,"pullups":true}\n'); await w(150);
+check(/Board ready/.test($('#status').textContent), 'fake board: hello from this firmware reads as ready');
+for (const bad of ['{"t":"part","bus":"cw","from":0,"s":"0101"}', '{"t":"cap","bus":"i2c"}', '{"t":"cap","bus":"spi","s":"0f","mode":7}', '{"t":"scan","found":"all"}', '[1,2]', 'null'])
+  window.__push(bad + '\n');
+await w(300);
+check(st().connected && !window.__closed, 'malformed lines are ignored; the session stays open');
+check(/ignored a line/.test($('#log').textContent), 'and the serial log says they were ignored');
+window.__push('{"t":"cap","bus":"uart","ch":["TX","RX"],"tpb":4,"rate":200,"cfg":"8N1","sent":"48","s":"' + '3'.repeat(8) + '"}\n'); await w(200);
+check(st().cap && st().cap.bus === 'uart' && st().cap.s.length === 8, 'a good line after them still works');
+window.__push('{"t":"hello","role":"fox","proto":1}\n'); await w(150);
+check(/another demo's firmware \(role "fox"\)/.test($('#status').textContent), "a board running another demo's firmware is named as such, not 'ready'");
+window.__push('{"t":"cap","bus":"uart","ch":["TX","RX"],"tpb":4,"rate":200,"cfg":"8N1","sent":"69","s":"' + '0'.repeat(12) + '"}\n'); await w(200);
+check(st().cap.s.length === 8, "and its lines are not drawn");
+check(st().connected && !window.__closed, 'still connected throughout');
 return out;
 })()
 """
@@ -116,6 +170,12 @@ def main():
         fonts = pg.evaluate("document.fonts.ready.then(() => [...document.fonts].filter(f => f.status === 'loaded').map(f => f.family + ' ' + f.weight))")
         pg.click('#sim')
         results = pg.evaluate(SCENARIO)
+        pg2 = b.new_page(viewport={'width': 1360, 'height': 1000})
+        pg2.add_init_script(FAKE_SERIAL)
+        pg2.on('pageerror', lambda e: problems.append('script error (fake serial): %s' % e))
+        pg2.on('console', lambda m: m.type == 'error' and problems.append('console error (fake serial): %s' % m.text))
+        pg2.goto(base, wait_until='networkidle')
+        results += pg2.evaluate(ODD_LINES)
         b.close()
     srv.shutdown()
     print('  %s  fonts loaded locally: %s' % ('ok  ' if fonts else 'FAIL', ', '.join(sorted(set(fonts))) or 'none'))

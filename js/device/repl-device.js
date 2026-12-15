@@ -26,6 +26,36 @@ function pyBytesLiteral(bytes) {
   }
   return s + "'";
 }
+/**
+ * Python for the board: move `tmp` over `path`, keeping the old `path` as `backup` unless it is
+ * our own firmware (its first line starts with `ours`). Prints what it did on the last line.
+ * The rename is the last step, so an interrupted install never leaves a half-written `path`.
+ */
+export function replaceSnippet(tmp, path, backup, ours) {
+  const q = JSON.stringify;
+  return [
+    'import os',
+    `P,T,B,O=${q(path)},${q(tmp)},${q(backup)},${q(ours)}`,
+    'try:',
+    ' f=open(P,"rb");h=f.read(len(O.encode()));f.close()',
+    'except OSError:',
+    ' h=None',
+    'if h is None:',
+    ' r="new"',
+    'elif h.startswith(O.encode()):',
+    ' os.remove(P);r="replaced-ours"',
+    'else:',
+    ' try:',
+    '  os.remove(B)',
+    ' except OSError:',
+    '  pass',
+    ' os.rename(P,B);r="backed-up"',
+    'os.rename(T,P)',
+    'print(r)',
+    '',
+  ].join('\n');
+}
+
 const VERIFY_SNIPPET = "import os, binascii\nc=0\nf=open(PATH,'rb')\nwhile True:\n b=f.read(512)\n if not b: break\n c=binascii.crc32(b,c)\nf.close()\nprint(os.stat(PATH)[6], c)\n";
 
 export class ReplDevice {
@@ -76,6 +106,20 @@ export class ReplDevice {
     this.log(`wrote ${path} (${bytes.length} B, crc ${want.toString(16)}) — verified`, 'ok');
   }
   async writeText(path, text, onProgress) { return this._run(() => this._writeBytes(path, this.enc.encode(text), onProgress)); }
+
+  /**
+   * Put a verified file in place: `tmp` (already written and verified) becomes `path`. An existing
+   * `path` is kept as `backup` first, unless its first line starts with `ours` (a reinstall of the
+   * same firmware: no point keeping it, and it would push out the owner's real backup).
+   * Returns 'backed-up' | 'replaced-ours' | 'new'.
+   */
+  async replaceFile(tmp, path, { backup, ours }) { return this._run(() => this._replaceFile(tmp, path, { backup, ours })); }
+  async _replaceFile(tmp, path, { backup, ours }) {
+    const out = await this._exec(replaceSnippet(tmp, path, backup, ours));
+    const what = out.trim().split('\n').pop();
+    if (!['backed-up', 'replaced-ours', 'new'].includes(what)) throw new Error(`${path}: could not put the new file in place (${out.trim().slice(0, 80)})`);
+    return what;
+  }
 
   /** Size and CRC32 of a file as the board sees it; computed on the board in 512-byte pieces so no RAM is needed. */
   async _verify(path) {
