@@ -30,7 +30,7 @@ export class SimBoard {
   setWorld(opts) {
     this.worldOpts = { uartLoop: true, pullups: true, i2cAddr: 0x48, spiDev: 'flash', glitch: false, ...this.worldOpts, ...opts };
     const old = this.w;
-    this.w = new SimWires({ ...this.worldOpts, internal: this.internal ?? true });
+    this.w = new SimWires({ ...this.worldOpts, internal: this.internal ?? true, tickMs: 1000 / (this.rate ?? 200) });
     if (old?.dev && this.w.dev && old.dev.addr === this.w.dev.addr) { this.w.dev.regs = old.dev.regs; this.w.dev.ptr = old.dev.ptr; }
   }
 
@@ -92,7 +92,7 @@ export class SimBoard {
       else if (op === 'RATE' && parts.length === 2) {
         const r = dec(parts[1]);
         if (!(r >= 10 && r <= 2000)) throw new Error('rate 10-2000 ticks/s');
-        this.rate = r; this._hello('cfg');
+        this.rate = r; this.w.tickMs = 1000 / r; this._hello('cfg');
       } else if (op === 'PULLUPS' && parts.length === 2 && ['0', '1'].includes(parts[1])) {
         this.internal = parts[1] === '1'; this.w.internal = this.internal; this.w.resolve(); this._hello('cfg');
       } else if (op === 'UARTCFG' && parts.length === 4) {

@@ -66,7 +66,14 @@ check(all(int(ch, 16) & 2 for ch in nolink["s"]), "no jumper: RX stays high (idl
 check(by["I2C write to the sensor"][0]["acks"] == "AAAA", "I2C write: address and three bytes ACKed")
 r = by["I2C read the temperature register"][0]
 check(r["acks"] == "AAA" and r["read"] == "19 40", "I2C read of register 0: 0x19 0x40 (25.25 °C)")
-check(by["I2C write a register, read it back"][1]["read"] == "12 34", "a written register reads back")
+check(by["I2C write a register, read it back"][1]["read"] == "12 30", "a written limit register reads back with its low 4 bits 0 (12-bit, like a real TMP102)")
+wr = by["I2C writes only change what a TMP102 lets them"]
+check(wr[1]["read"] == "19 40", "a write to the temperature register is ignored (it is read-only)")
+check(wr[3]["read"] == "67 c0", "configuration: R1/R0 stay 11, OS reads 0, AL reads the inactive level for POL=1, the low nibble stays 0")
+check(wr[5]["read"] == "55 50", "T_high keeps 12 bits")
+slow = by["I2C at 50 ticks/s: the TMP102 times out"][0]
+check(slow["acks"] == "N" and slow["read"] == "", "at 50 ticks/s SCL stays low 60 ms after the START: the sensor gives up before the address, which gets a NACK")
+check(by["I2C at 120 ticks/s: just fast enough"][0]["read"] == "19 40", "at 120 ticks/s (SCL low at most 25 ms) the read works")
 check(by["I2C wrong address: NACK"][0]["acks"] == "N" and by["I2C wrong address: NACK"][0]["read"] == "", "wrong address: NACK and nothing read")
 np = by["I2C with no pull-ups"][0]
 check(set(np["s"]) == {"0"}, "no pull-ups at all: both lines read 0 the whole time")

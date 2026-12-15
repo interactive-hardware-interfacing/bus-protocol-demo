@@ -17,7 +17,7 @@
 // (MAC, revision, features, crystal, flash size) come back for display.
 import { md5 } from './md5.js';
 
-export const ESPTOOL_VERSION = '0.7.0';                       // keep in step with vendor/esptool-js/VERSION
+export const ESPTOOL_VERSION = '0.7.1';                       // keep in step with vendor/esptool-js/VERSION
 export const ESPTOOL_LOCAL = new URL('./vendor/esptool-js/bundle.js', import.meta.url).href;
 export const BIN_URL = (boardId, version) => `https://downloads.circuitpython.org/bin/${boardId}/en_US/adafruit-circuitpython-${boardId}-en_US-${version}.bin`;
 

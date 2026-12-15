@@ -24,7 +24,12 @@ function log(t) { logEl.textContent += t; if (logEl.textContent.length > 20000) 
 let board = null, simulated = false, bus = 'uart';
 let cap = null;          // the capture being shown: { bus, s, ...meta } (s grows while parts arrive)
 let live = false;        // parts are still arriving
-let foreign = '';        // the role a board announced if it is not this demo's firmware ('' = ours, or not known yet)
+let foreign = '';
+const GLITCH_HINT = {
+  uart: 'Two one-tick spikes on RX in the first byte: one lands on a sampling dot and flips that bit; the other falls between dots, so the receiver never sees it. With no jumper, each spike looks like a start bit until the mid-bit check rejects it.',
+  i2c: 'Two spikes pulling SDA low: one while SCL is low (ignored: data is allowed to change then), one while SCL is high, which every device reads as a START and then a STOP. The sensor drops out of the transfer.',
+  spi: 'Two spikes on MISO in the second byte: one just before a sampling edge, so the master reads that bit flipped; one just after it, when nobody is looking.',
+};        // the role a board announced if it is not this demo's firmware ('' = ours, or not known yet)
 
 /** The bus buttons are locked while a capture arrives: the diagram is drawn for the capture's bus. */
 function setLive(on) {
@@ -39,6 +44,8 @@ function setBus(b) {
   for (const btn of $$('.segbtn')) btn.setAttribute('aria-pressed', String(btn.dataset.bus === b));
   for (const f of $$('.busform')) f.hidden = f.dataset.for !== b;
   $('#sendTitle').textContent = { uart: 'Send over UART', i2c: 'Talk to an I²C device', spi: 'Clock bytes over SPI' }[b];
+  $('#wGlitchHint').textContent = GLITCH_HINT[b];
+  showRate();
   explain();
   if (cap && cap.bus !== b) { cap = null; render(); }
 }
@@ -46,9 +53,14 @@ for (const btn of $$('.segbtn')) btn.addEventListener('click', () => setBus(btn.
 
 // ---- speed --------------------------------------------------------------------------------
 const rate = () => +$('#rate').value;
-function showRate() { $('#rateOut').textContent = `${(rate() / TPB).toFixed(rate() < 40 ? 1 : 0)} bits/s`; }
+// below this a real TMP102 can time out (SCL low for up to 3 ticks, and it gives up at about 30 ms); the simulator models it
+const I2C_SAFE_RATE = 150;
+function showRate() {
+  $('#rateOut').textContent = `${(rate() / TPB).toFixed(rate() < 40 ? 1 : 0)} bits/s`;
+  $('#rateWarn').hidden = !(bus === 'i2c' && rate() < I2C_SAFE_RATE);
+}
 $('#rate').addEventListener('input', showRate);
-$('#rate').addEventListener('change', () => command(`RATE ${rate()}`));
+$('#rate').addEventListener('change', () => { showRate(); command(`RATE ${rate()}`); });
 showRate();
 
 // ---- forms -----------------------------------------------------------------------------------
@@ -228,8 +240,9 @@ function render() {
   ctx.strokeStyle = cssVar('--line'); ctx.lineWidth = 1;
   for (let t = 0; t <= n; t += TPB) { const x = Math.round(X(t)) + 0.5; ctx.beginPath(); ctx.moveTo(x, TOP - 4); ctx.lineTo(x, H - 26); ctx.stroke(); }
   names.forEach((name, r) => { ctx.fillStyle = cssVar('--muted'); ctx.fillText(name, 8, (yHi(r) + yLo(r)) / 2); });
-  if (!cap || !n) { last = null; updateTable(null); stats(null); $('#csvTicks').disabled = $('#csvFields').disabled = true; return; }
+  if (!cap || !n) { canvas.setAttribute('aria-label', 'Timing diagram: nothing captured yet. The decoded fields are listed in the table below.'); last = null; updateTable(null); stats(null); $('#csvTicks').disabled = $('#csvFields').disabled = true; return; }
   const d = decode(cap); last = d;
+  canvas.setAttribute('aria-label', `Timing diagram of a ${bus.toUpperCase()} capture on ${names.join(', ')}: ${n} ticks, ${Math.round(n / TPB)} bit times${live ? ', still arriving' : ''}. The decoded fields are listed in the table below.`);
   // waveforms
   const col = { uart: ['--accent', '--accent'], i2c: ['--yellow', '--accent'], spi: ['--yellow', '--accent', '--green', '--magenta'] }[bus];
   d.ch.forEach((lv, r) => {

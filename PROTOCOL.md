@@ -121,13 +121,27 @@ The simulator (and the firmware test) wire these to the pins:
 
 - **I²C sensor at 0x48**, TMP102-like: a pointer register (the first byte of a write) picks one
   of four 16-bit registers: 0 temperature (`19 40`, 25.25 °C), 1 configuration (`60 a0`),
-  2 T_low (`4b 00`), 3 T_high (`50 00`). Writes after the pointer fill the register.
-- **SPI flash**, W25Q-like: `9f` → JEDEC ID `ef 40 18`, `05` → status `00`, anything else
-  `ff`. It samples MOSI on **rising** SCK edges and changes MISO on **falling** ones, as the
+  2 T_low (`4b 00`), 3 T_high (`50 00`). Writes after the pointer fill the register, keeping
+  only what a real TMP102 keeps (normal 12-bit mode): the temperature register is read-only;
+  the limit registers keep 12 bits (the low 4 bits read 0, so `12 34` reads back `12 30`); in
+  the configuration register R1/R0 read `11`, OS reads 0, AL is read-only (it reads the
+  inactive level, the inverse of POL: no alert is modelled) and the low nibble reads 0. The EM
+  bit is stored, but extended (13-bit) mode is not modelled.
+- **The TMP102's timeout**: like the real chip, the simulated sensor drops a transfer (releases
+  SDA, waits for a new START) if SCL stays low for 30 ms between START and STOP. The schedule
+  above holds SCL low for at most 3 ticks, so at 100 ticks/s or slower the sensor stops
+  answering; the page warns below 150 ticks/s.
+- **SPI flash**, W25Q-like: `9f` → JEDEC ID `ef 40 18` (a W25Q128; a real W25Q32 answers
+  `ef 40 16`, a W25Q64 `ef 40 17`), `05` → status `00`, anything else `ff`. It samples MOSI on **rising** SCK edges and changes MISO on **falling** ones, as the
   real chip does, so it answers in modes 0 and 3 and returns garbage in 1 and 2.
 - **Loopback jumpers**: D6 → D7 (UART), D10 → D9 (SPI).
 - Faults the page can switch on: no jumper, no external pull-ups (and PULLUPS 0 for none at
   all), the sensor at another address or absent, nothing on MISO, a glitch on the data line.
+  The glitch is two one-tick spikes per capture, placed so the lesson shows (`GLITCH` in
+  `js/bus.js`): UART, one on the sampling point of data bit 2 of the first byte and one
+  between sampling points; I²C, SDA pulled low once while SCL is low (ignored) and once while
+  SCL is high (a START, then a STOP); SPI, one on MISO just before a sampling edge in the
+  second byte and one just after it.
 
 ## Installing (the Firmware tab)
 

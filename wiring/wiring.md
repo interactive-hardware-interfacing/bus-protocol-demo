@@ -42,7 +42,14 @@ Many breakouts already carry the pull-ups. The chip's internal pull-ups (about 4
 at the demo's slow speed but not for **Scan the bus**, which runs at 100 kHz. A TMP102 at 0x48
 matches the simulator; with anything else, scan first and use its address.
 
+A TMP102 (like many SMBus-style sensors) gives up on a transfer if SCL stays low for about
+30 ms. At the default 200 ticks/s SCL is low for at most 15 ms; at 100 ticks/s or slower the
+sensor stops answering. Keep I²C at 150 ticks/s or faster (the page warns below that).
+
 ## SPI flash (W25Q-series, 3.3 V)
+
+A W25Q128 answers the JEDEC ID command (`9f`) with `ef 40 18`, which is what the simulator
+shows; the last byte is the size, so a W25Q32 gives `ef 40 16` and a W25Q64 `ef 40 17`.
 
 | Flash pin | XIAO pin |
 |---|---|

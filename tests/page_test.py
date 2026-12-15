@@ -57,6 +57,15 @@ check(await send(), 'UART capture arrives (part lines, then the cap line)');
 const bytes = st().rows.filter(r => r.name === 'byte').map(r => r.hex).join(' ');
 check(bytes === '0x48 0x69', 'UART decodes "Hi" as 0x48 0x69 (got ' + bytes + ')');
 check($('#stEff').textContent === '80 %', 'UART 8N1 efficiency reads 80 %');
+check($('#status').getAttribute('aria-live') === 'polite' && $('#sendStatus').getAttribute('aria-live') === 'polite', 'status and results are live regions (screen readers hear them)');
+check(/Timing diagram of a UART capture on TX, RX: \d+ ticks/.test($('#diagram').getAttribute('aria-label')), 'the diagram has a text label that follows the capture');
+setVal('#uMsg', 'Hello from the bench!', 'input'); $('#send').click(); await w(50);
+check(/21 bytes: at most 16/.test($('#sendStatus').textContent) && $('#uMsg').classList.contains('bad'), 'a message over 16 bytes is refused with its length, not cut short');
+setVal('#uMsg', 'Hi', 'input');
+$('#wGlitch').click(); await w(50);
+check(/one lands on a sampling dot/.test($('#wGlitchHint').textContent), 'the glitch option says what it does on UART');
+check(await send() && st().rows.filter(r => r.name === 'byte').map(r => r.hex).join(' ') === '0x4c 0x69', 'UART glitch: the spike on a sampling dot turns H into L; the other spike is not seen');
+$('#wGlitch').click(); await w(50);
 // the bus buttons are locked while a capture arrives, and unlocked after
 $('#send').click(); await until(() => st().live, 2000);
 const locked = [...document.querySelectorAll('.segbtn')].every(b => b.disabled);
@@ -73,6 +82,20 @@ check(await send(), 'I2C read arrives');
 check(/ACK ACK ACK · read 19 40/.test($('#sendStatus').textContent), 'I2C read of register 0 gets 19 40, all ACKed');
 check(st().rows.some(r => r.name === 'repeated START') && st().rows.filter(r => r.name === 'NACK').length === 1, 'the decoder finds the repeated START and the final NACK');
 check(/the master let SDA go: that was the last byte/.test(st().rows.find(r => r.name === 'NACK').note), "the read's final NACK is explained as the master's, not as a fault");
+check($('#rateWarn').hidden, 'no speed warning at 1000 ticks/s');
+setVal('#rate', '100', 'input');
+check(!$('#rateWarn').hidden, 'on I2C below 150 ticks/s the page warns that a real TMP102 would time out');
+$('.segbtn[data-bus=uart]').click(); check($('#rateWarn').hidden, 'and only on I2C'); $('.segbtn[data-bus=i2c]').click();
+setVal('#rate', '50');
+await until(() => /50 ticks/.test($('#status').textContent));
+$('#logcmd').value = 'I2CR 48 1'; $('#logsend').click();
+check(await until(() => /read 0x48: NACK/.test($('#sendStatus').textContent), 8000), 'at 50 ticks/s the simulated TMP102 times out too: NACK');
+setVal('#rate', '1000'); await until(() => /1000 ticks/.test($('#status').textContent));
+check($('#rateWarn').hidden, 'back at 1000 ticks/s the warning goes');
+$('#wGlitch').click(); await w(50);
+check(/one while SCL is high, which every device reads as a START and then a STOP/.test($('#wGlitchHint').textContent), 'the glitch option says what it does on I2C');
+check(await send() && st().rows.filter(r => r.name === 'STOP').length >= 2 && !/read 19 40/.test($('#sendStatus').textContent), 'I2C glitch: a spike while SCL is high is a STOP; the sensor drops out of the read');
+$('#wGlitch').click(); await w(50);
 setVal('#iAddr', '49', 'input');
 check(await send(), 'I2C read from an empty address arrives');
 check(st().rows.some(r => r.name === 'NACK') && /NACK/.test($('#sendStatus').textContent), 'nobody at 0x49: NACK');
@@ -148,6 +171,23 @@ return out;
 """
 
 
+# The flasher, with the vendored esptool-js loaded for real and the chip simulated.
+FLASHER = r"""
+(async () => {
+const out = [], check = (ok, what) => out.push([!!ok, what]);
+const f = await import('./flasher/flasher.js');
+const lib = await f.loadEsptool();
+check(f.esptoolSource === 'local' && typeof lib.ESPLoader === 'function' && typeof lib.Transport === 'function', `esptool-js ${f.ESPTOOL_VERSION} loads from flasher/vendor (no other site)`);
+const bytes = new Uint8Array(70000).map((_, i) => (i * 31) & 255);
+f.setImage('adafruit-circuitpython-seeed_xiao_esp32c3-en_US-11.0.0.bin', bytes);
+const logs = [], facts = await f.flash({ impl: f.demoEsptool({ ms: 50 }), expectChip: 'esp32c3', onLog: t => logs.push(t) });
+check(facts.flash_ok === 'yes' && f.image.info.version === '11.0.0', 'the flash flow runs end to end, and a CircuitPython 11 file name is understood');
+check(logs.some(l => l.includes('8105e3558947219dca1a5aa4ba32ee2b')), 'md5.js gives the right MD5 (checked against Python hashlib)');
+return out;
+})()
+"""
+
+
 def main():
     srv = serve()
     base = 'http://127.0.0.1:%d/' % srv.server_address[1]
@@ -176,6 +216,7 @@ def main():
         pg2.on('console', lambda m: m.type == 'error' and problems.append('console error (fake serial): %s' % m.text))
         pg2.goto(base, wait_until='networkidle')
         results += pg2.evaluate(ODD_LINES)
+        results += pg2.evaluate(FLASHER)
         b.close()
     srv.shutdown()
     print('  %s  fonts loaded locally: %s' % ('ok  ' if fonts else 'FAIL', ', '.join(sorted(set(fonts))) or 'none'))

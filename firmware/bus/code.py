@@ -1,4 +1,5 @@
-# code.py — bus-protocol-demo firmware for a Seeed XIAO ESP32-C3 (CircuitPython 9+)
+# code.py — bus-protocol-demo firmware for a Seeed XIAO ESP32-C3 (CircuitPython 9 or later;
+# every module and call it uses was checked against CircuitPython 11.0's source for this board)
 #
 # The board is a slow-motion bus master. It bit-bangs UART, I2C or SPI on real pins, one
 # "tick" at a time (default 200 ticks/s, so 50 bits a second: slow enough to watch on LEDs),

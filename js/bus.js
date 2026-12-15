@@ -30,8 +30,15 @@ export function parseHex(text) {
   return out;
 }
 
-/** Text → bytes (UTF-8), capped. */
-export const textBytes = (t) => Array.from(new TextEncoder().encode(t)).slice(0, MAX_BYTES);
+/** Text → bytes (UTF-8). Throws if it does not fit in one transfer: never sends half a message (or half a character). */
+export function textBytes(t) {
+  const out = Array.from(new TextEncoder().encode(t));
+  if (out.length > MAX_BYTES) {
+    const chars = [...t].length, note = out.length > chars ? ` (${chars} characters, but letters like é take 2 bytes or more)` : '';
+    throw new Error(`that is ${out.length} bytes${note}: at most ${MAX_BYTES} per transfer`);
+  }
+  return out;
+}
 
 /** Capture string → one Uint8Array of 0/1 per channel. */
 export function unpack(s, nch) {
@@ -42,18 +49,45 @@ export function unpack(s, nch) {
 
 // ---- simulated wires and devices ----------------------------------------------------------
 
+/** A TMP102 resets its serial interface if SCL stays low this long between START and STOP (datasheet: 30 ms typical). */
+export const TMP102_TIMEOUT_MS = 30;
+
+/**
+ * What a TMP102 keeps of a byte written to register `ptr`, byte `which` (0 = MSB, 1 = LSB), in
+ * normal (12-bit) mode: the temperature register is read-only; in the configuration register the
+ * resolution bits R1/R0 always read 11, OS reads 0, the alert bit AL is read-only (no alert is
+ * modelled, so it reads as the inactive level, the inverse of POL) and the low nibble is 0; the
+ * limit registers keep 12 bits, so their low nibble reads 0.  Returns null for "ignored".
+ */
+export function tmp102Keep(ptr, which, b, regs) {
+  if (ptr === 0) return null;
+  if (ptr === 1) {
+    if (which === 0) return (b & 0x1f) | 0x60;
+    const pol = (regs[1][0] >> 2) & 1;
+    return (b & 0xd0) | (pol ? 0 : 0x20);
+  }
+  return which === 1 ? b & 0xf0 : b;
+}
+
 /**
  * A demo I2C device at `addr`, shaped like a TMP102 temperature sensor: a pointer register
  * picks one of four 16-bit registers; reads return that register's bytes, writes after the
- * pointer fill it. It reacts to SCL and SDA edges exactly as a real slave does.
+ * pointer fill it (keeping only the bits a real TMP102 keeps: tmp102Keep). It reacts to SCL
+ * and SDA edges exactly as a real slave does, and, like the real chip, gives up on a transfer
+ * (releases SDA and waits for a new START) if SCL stays low for TMP102_TIMEOUT_MS.
  */
 export class I2CDevice {
   constructor(addr = 0x48) {
     this.addr = addr;
     this.regs = [[0x19, 0x40], [0x60, 0xa0], [0x4b, 0x00], [0x50, 0x00]]; // 25.25 °C, config, T_low 75 °C, T_high 80 °C
-    this.reset(); this.ptr = 0;
+    this.reset(); this.ptr = 0; this.timeouts = 0;
   }
   reset() { this.state = 'idle'; this.bits = 0; this.n = 0; this.drive = 1; this.reading = false; this.idx = 0; this.first = true; this.tx = 0; }
+  /** SCL has been low for `lowMs` so far: past the timeout, the chip drops the transfer. Returns its SDA drive. */
+  timeout(lowMs) {
+    if (this.state !== 'idle' && lowMs >= TMP102_TIMEOUT_MS) { this.reset(); this.timeouts++; }
+    return this.drive;
+  }
   /** Called after every line change with the old and new levels. Returns its SDA drive (1 = released). */
   update(sclOld, sdaOld, scl, sda) {
     if (sclOld && scl && sdaOld && !sda) { this.reset(); this.state = 'addr'; return this.drive; } // START
@@ -69,7 +103,11 @@ export class I2CDevice {
           if ((b >> 1) !== this.addr) { this.state = 'idle'; this.drive = 1; return 1; }
           this.reading = (b & 1) === 1; this.state = 'ack'; this.drive = 0; this.first = true; this.idx = 0;
         } else {
-          if (this.first) { this.ptr = b & 3; this.first = false; this.idx = 0; } else { this.regs[this.ptr][this.idx & 1] = b; this.idx++; }
+          if (this.first) { this.ptr = b & 3; this.first = false; this.idx = 0; } else {
+            const keep = tmp102Keep(this.ptr, this.idx & 1, b, this.regs);
+            if (keep != null) this.regs[this.ptr][this.idx & 1] = keep;
+            this.idx++;
+          }
           this.state = 'ack'; this.drive = 0;
         }
       } else if (this.state === 'ack') {
@@ -118,31 +156,56 @@ export class SPIDevice {
 /**
  * The simulated wires. Options: uartLoop (the D6→D7 jumper), pullups (the external I2C
  * resistors), internal (the chip's own pull-ups, set by PULLUPS), i2cAddr (the
- * device's address, or null for none), spiDev ('flash' | 'loopback' | 'none'), glitch (a short
- * spike on the data line partway through).
+ * device's address, or null for none), spiDev ('flash' | 'loopback' | 'none'), glitch (two
+ * one-tick spikes on the data line: one where the receiver looks, one where it does not; see
+ * GLITCH), tickMs (how long a tick lasts, for the TMP102's timeout).
  */
 export class SimWires {
-  constructor({ uartLoop = true, pullups = true, internal = true, i2cAddr = 0x48, spiDev = 'flash', glitch = false } = {}) {
-    Object.assign(this, { uartLoop, pullups, internal, glitch });
+  constructor({ uartLoop = true, pullups = true, internal = true, i2cAddr = 0x48, spiDev = 'flash', glitch = false, tickMs = 5 } = {}) {
+    Object.assign(this, { uartLoop, pullups, internal, glitch, tickMs });
     this.dev = i2cAddr == null ? null : new I2CDevice(i2cAddr);
     this.spi = new SPIDevice(spiDev);
-    this.scl = 1; this.sda = 1; this.mScl = 1; this.mSda = 1; this.dSda = 1;
-    this.ticks = 0;
+    this.scl = 1; this.sda = 1; this.mScl = 1; this.mSda = 1; this.dSda = 1; this.xSda = 1;
+    this.lowMs = 0;
   }
   // I2C: master writes SCL then SDA, each followed by the device's reaction (same order as the firmware)
   i2cSet(which, v) {
     if (which === 'scl') this.mScl = v; else this.mSda = v;
+    this._i2cChanged();
+  }
+  /** Something other than the master or the device pulls SDA low (0) or lets go (1): the glitch. */
+  i2cExt(v) { this.xSda = v; this._i2cChanged(); }
+  _i2cChanged() {
     const oldScl = this.scl, oldSda = this.sda;
     this.resolve();
     if (this.dev) { this.dSda = this.dev.update(oldScl, oldSda, this.scl, this.sda); this.resolve(); }
   }
+  /** One tick has passed at the current levels: the TMP102 times out if SCL has been low too long. */
+  i2cElapse() {
+    this.lowMs = this.scl ? 0 : this.lowMs + this.tickMs;
+    if (this.dev) { this.dSda = this.dev.timeout(this.lowMs); this.resolve(); }
+  }
   resolve() {
     const up = this.pullups || this.internal ? 1 : 0; // with no pull-up at all a released line drifts low and reads 0
     this.scl = this.mScl && up;
-    this.sda = this.mSda && this.dSda && up;
+    this.sda = this.mSda && this.dSda && this.xSda && up;
   }
-  glitchAt(tick) { return this.glitch && tick % 97 === 61; }
 }
+
+/**
+ * Where the simulated glitch lands: two one-tick spikes per capture, chosen so the lesson shows.
+ *   UART  on RX, in the first byte: one on the sampling point of data bit 2 (that bit is read
+ *         flipped), one between two sampling points (never seen).
+ *   I2C   SDA pulled low for a tick: once while SCL is low (ignored: data may change then), and
+ *         once while SCL is high during a 1 bit (a START and then a STOP: the device drops out).
+ *   SPI   on MISO: one just before a sampling edge in the second byte (the master reads that bit
+ *         flipped), one just after it (nobody looks).
+ */
+export const GLITCH = {
+  uart: { sampled: 2 * TPB + Math.round(3.5 * TPB), missed: 2 * TPB + 4 * TPB + 1 },
+  i2c: { lowFrom: 24, highFrom: 60 },
+  spi: (cpha, nbits) => { const k = nbits > 9 ? 9 : Math.min(1, nbits - 1); const hit = (cpha ? 7 : 5) + TPB * k; return { hit, missed: hit + 2 }; },
+};
 
 // ---- the masters: the firmware's schedules, tick for tick -------------------------------------
 
@@ -158,7 +221,7 @@ export function simUART(data, cfg, w) {
   const s = [];
   const level = (v) => {
     let rx = w.uartLoop ? v : 1;
-    if (w.glitchAt(s.length)) rx ^= 1;
+    if (w.glitch && (s.length === GLITCH.uart.sampled || s.length === GLITCH.uart.missed)) rx ^= 1;
     s.push((v ? 1 : 0) | (rx ? 2 : 0));
   };
   for (let i = 0; i < 2 * TPB; i++) level(1);
@@ -168,19 +231,26 @@ export function simUART(data, cfg, w) {
 }
 
 class SimI2CMaster {
-  constructor(w) { this.w = w; this.s = []; }
+  constructor(w) { this.w = w; this.s = []; this.hi = false; this.spikes = { low: false, high: false }; this.spiking = false; }
   t(c, d) {
-    this.w.i2cSet('scl', c); this.w.i2cSet('sda', d);
-    let sda = this.w.sda;
-    if (this.w.glitchAt(this.s.length) && this.w.scl === 0) sda ^= 1; // a spike while SCL is low is harmless to I2C
-    this.s.push(this.w.scl | (sda << 1));
-    return this.w.sda;
+    const w = this.w, k = this.s.length;
+    if (this.spiking) { this.spiking = false; w.i2cExt(1); } // last tick's spike ends as this tick starts
+    w.i2cSet('scl', c); w.i2cSet('sda', d);
+    w.i2cElapse();
+    if (w.glitch && w.sda === 1) {
+      // a spike while SCL is low changes nothing; one while SCL is high is a START, then (as it ends) a STOP
+      if (!this.spikes.low && k >= GLITCH.i2c.lowFrom && w.scl === 0) { this.spikes.low = true; this.spiking = true; w.i2cExt(0); }
+      else if (!this.spikes.high && k >= GLITCH.i2c.highFrom && this.hi) { this.spikes.high = true; this.spiking = true; w.i2cExt(0); }
+    }
+    this.s.push(w.scl | (w.sda << 1));
+    return w.sda;
   }
   idle(n = TPB) { for (let i = 0; i < n; i++) this.t(1, 1); }
   start() { this.t(1, 0); this.t(1, 0); this.t(0, 0); this.t(0, 0); }
   restart() { this.t(0, 1); this.t(1, 1); this.t(1, 0); this.t(0, 0); }
   stop() { this.t(0, 0); this.t(1, 0); this.t(1, 1); this.t(1, 1); }
-  bit(b) { this.t(0, b); this.t(1, b); const got = this.t(1, b); this.t(0, b); return got ? 1 : 0; }
+  // `hi` marks the first of a bit's two SCL-high ticks: a spike there ends while SCL is still high
+  bit(b) { this.t(0, b); this.hi = true; this.t(1, b); this.hi = false; const got = this.t(1, b); this.t(0, b); return got ? 1 : 0; }
   writeByte(v) { for (let i = 7; i >= 0; i--) this.bit((v >> i) & 1); return this.bit(1) === 0; }
   readByte(ack) { let v = 0; for (let i = 0; i < 8; i++) v = (v << 1) | this.bit(1); this.bit(ack ? 0 : 1); return v; }
   text() { return this.s.map((m) => m.toString(16)).join(''); }
@@ -216,13 +286,14 @@ export function simI2CRead(addr, n, reg, w) {
 export function simSPI(mode, data, w) {
   const cpol = (mode >> 1) & 1, cpha = mode & 1, dev = w.spi;
   const st = { sck: cpol, mosi: 0, cs: 1 }, s = [], got = [];
+  const spikes = GLITCH.spi(cpha, 8 * data.length);
   let last = 1; // MISO as the previous tick recorded it
   const t = (kw = {}) => {
     const before = last; // the master samples MISO just before it moves the clock, as a flip-flop would
     // the firmware writes SCK, then MOSI, then CS; the device sees each change in that order
     for (const k of ['sck', 'mosi', 'cs']) if (k in kw && kw[k] !== st[k]) { const old = { ...st }; st[k] = kw[k]; dev.update(old, { ...st }); }
     let miso = dev.miso(st.mosi, st.cs);
-    if (w.glitchAt(s.length) && !st.cs) miso ^= 1;
+    if (w.glitch && !st.cs && (s.length === spikes.hit || s.length === spikes.missed)) miso ^= 1;
     s.push(st.sck | (st.mosi << 1) | (miso << 2) | (st.cs << 3));
     last = miso;
     return before;

@@ -93,6 +93,51 @@ console.log('\n## the master\'s ACK/NACK on reads');
   check(k.fields.some((f) => f.kind === 'nack' && !f.byMaster), 'a NACK on the address is the device\'s (nobody there), not the master\'s');
 }
 
+console.log('\n## the glitch: one spike where the receiver looks, one where it does not');
+{
+  const cfg = { bits: 8, parity: 'N', stop: 1 }, hi = [0x48, 0x69, 0x21];
+  const g = B.simUART(hi, cfg, W({ glitch: true })), [, rx] = B.unpack(g.s, 2), clean = B.unpack(B.simUART(hi, cfg, W()).s, 2)[1];
+  const diff = [...rx.keys()].filter((i) => rx[i] !== clean[i]);
+  const d = B.decodeUART(rx);
+  check(diff.join() === `${B.GLITCH.uart.sampled},${B.GLITCH.uart.missed}` && d.bytes.map((b) => b.value).join() === '76,105,33', 'UART "Hi!": two spikes on RX; the one on a sampling dot turns H (0x48) into L (0x4c), the other is never seen');
+  const gp = B.simUART(hi, { bits: 8, parity: 'E', stop: 1 }, W({ glitch: true })), dp = B.decodeUART(B.unpack(gp.s, 2)[1], { parity: 'E' });
+  check(!dp.bytes[0].parityOk && dp.bytes.slice(1).every((b) => b.parityOk), 'with even parity the flipped bit is caught');
+  const idle = B.simUART(hi, cfg, W({ glitch: true, uartLoop: false })), di = B.decodeUART(B.unpack(idle.s, 2)[1]);
+  check(di.bytes.length === 0 && di.fields.filter((f) => f.label === 'glitch').length === 2, 'on an idle line (no jumper) each spike looks like a start bit, and the mid-bit check rejects it');
+  const ir = B.simI2CRead(0x48, 2, 0, W({ glitch: true })), dI = B.decodeI2C(...B.unpack(ir.s, 2));
+  const stops = dI.fields.filter((f) => f.kind === 'stopcond').length;
+  check(ir.read !== '19 40' && ir.acks.includes('N') && stops === 2, `I2C: a spike while SCL is high reads as START then STOP; the sensor drops out (acks ${ir.acks}, read "${ir.read}")`);
+  // writing 0x00: after tick 60 SDA is never high while SCL is high, so only the SCL-low spike happens
+  const m = B.simI2CWrite(0x48, [0x00], W({ glitch: true })), clean2 = B.simI2CWrite(0x48, [0x00], W());
+  check(m.s !== clean2.s && m.acks === 'AA', 'a spike on SDA while SCL is low shows on the wire and changes nothing');
+  for (const mode of [0, 1, 3]) {
+    const f = B.simSPI(mode, [0x9f, 0, 0, 0], W({ glitch: true, spiDev: mode === 1 ? 'loopback' : 'flash' }));
+    const want = mode === 1 ? '9f 40 00 00' : 'ff af 40 18';
+    const dd = B.decodeSPI(...B.unpack(f.s, 4), mode).pairs.map((p) => B.hex2(p.miso)).join(' ');
+    check(f.read === want && dd === want, `SPI mode ${mode}: the spike before a sampling edge flips one bit of the 2nd byte (${f.read}); the one after it is never seen`);
+  }
+}
+
+console.log('\n## the TMP102: what a write keeps, and the timeout');
+{
+  const regs = [[0x19, 0x40], [0x60, 0xa0], [0x4b, 0x00], [0x50, 0x00]];
+  check(B.tmp102Keep(0, 0, 0x7f, regs) === null && B.tmp102Keep(2, 1, 0x34, regs) === 0x30 && B.tmp102Keep(2, 0, 0x12, regs) === 0x12, 'temperature register read-only; limit registers keep 12 bits');
+  check(B.tmp102Keep(1, 0, 0x00, regs) === 0x60 && B.tmp102Keep(1, 1, 0x0f, regs) === 0x20, 'configuration: R1/R0 read 11, AL and the low nibble are read-only');
+  const slow = W({ tickMs: 20 }), r = B.simI2CRead(0x48, 2, 0, slow);
+  check(r.acks === 'N' && slow.dev.timeouts >= 1, 'at 20 ms a tick (50 ticks/s) the sensor times out before the address');
+  const ok = W({ tickMs: 1000 / 120 }), r2 = B.simI2CRead(0x48, 2, 0, ok);
+  check(r2.read === '19 40' && ok.dev.timeouts === 0, 'at 120 ticks/s (SCL low at most 25 ms) it answers');
+}
+
+console.log('\n## text messages');
+{
+  check(B.textBytes('Hi!').join() === '72,105,33', 'short text goes as its UTF-8 bytes');
+  let msg = ''; try { B.textBytes('Hello from the bench!'); } catch (e) { msg = e.message; }
+  check(/21 bytes: at most 16/.test(msg), 'text over 16 bytes is refused with its length, not cut short');
+  msg = ''; try { B.textBytes('aéééééééé'); } catch (e) { msg = e.message; }
+  check(/17 bytes \(9 characters, but letters like é take 2 bytes/.test(msg), 'and the message explains when accents make it longer than it looks');
+}
+
 console.log('\n## lines from the board the page will use');
 {
   const good = [

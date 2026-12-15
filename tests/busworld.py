@@ -7,13 +7,34 @@ captures can be compared tick for tick with the page's simulator.
 import sys
 import types
 
+TMP102_TIMEOUT_MS = 30  # js/bus.js: SCL low this long between START and STOP and the chip drops the transfer
+
+
+def tmp102_keep(ptr, which, b, regs):
+    """js/bus.js tmp102Keep: what a TMP102 keeps of a written byte (None = ignored)."""
+    if ptr == 0:
+        return None
+    if ptr == 1:
+        if which == 0:
+            return (b & 0x1F) | 0x60
+        pol = (regs[1][0] >> 2) & 1
+        return (b & 0xD0) | (0 if pol else 0x20)
+    return b & 0xF0 if which == 1 else b
+
 
 class I2CDevice:
     def __init__(self, addr=0x48):
         self.addr = addr
         self.regs = [[0x19, 0x40], [0x60, 0xA0], [0x4B, 0x00], [0x50, 0x00]]
         self.ptr = 0
+        self.timeouts = 0
         self.reset()
+
+    def timeout(self, low_ms):
+        if self.state != "idle" and low_ms >= TMP102_TIMEOUT_MS:
+            self.reset()
+            self.timeouts += 1
+        return self.drive
 
     def reset(self):
         self.state, self.bits, self.n, self.drive = "idle", 0, 0, 1
@@ -49,7 +70,9 @@ class I2CDevice:
                     if self.first:
                         self.ptr, self.first, self.idx = b & 3, False, 0
                     else:
-                        self.regs[self.ptr][self.idx & 1] = b
+                        keep = tmp102_keep(self.ptr, self.idx & 1, b, self.regs)
+                        if keep is not None:
+                            self.regs[self.ptr][self.idx & 1] = keep
                         self.idx += 1
                     self.state, self.drive = "ack", 0
             elif self.state == "ack":
@@ -138,16 +161,31 @@ class World:
         self.scl, self.sda = 1, 1
         self.spi_state = {"sck": 0, "mosi": 0, "cs": 1}
         self.internal = True  # the chip's internal pull-ups on SDA/SCL (set by the firmware)
+        self.now = lambda: 0  # the mocked clock, in ns (install() connects it; reading it does not move it)
+        self.t_fall = None    # when SCL last went low
         self.resolve()
 
     def resolve(self):
         up = 1 if (self.pullups or self.internal) else 0
-        self.scl = self.od["D5"] and up
+        scl = self.od["D5"] and up
+        if self.scl and not scl:
+            self.t_fall = self.now()
+        elif scl:
+            self.t_fall = None
+        self.scl = scl
         self.sda = self.od["D4"] and self.dsda and up
+
+    def check_timeout(self):
+        """The TMP102 gives up if SCL has been low too long. Checked whenever the firmware next
+        touches the I2C lines, which is always before the next edge the device could see."""
+        if self.dev and self.t_fall is not None and not self.scl:
+            self.dsda = self.dev.timeout((self.now() - self.t_fall) / 1e6)
+            self.resolve()
 
     def drive(self, pin, level):
         level = 1 if level else 0
         if pin in ("D4", "D5"):  # I2C: open drain
+            self.check_timeout()
             if self.od[pin] == level:
                 return
             self.od[pin] = level
@@ -167,10 +205,9 @@ class World:
     def read(self, pin):
         if pin == "D7":
             return self.out.get("D6", 1) if self.uart_loop else 1
-        if pin == "D4":
-            return self.sda
-        if pin == "D5":
-            return self.scl
+        if pin in ("D4", "D5"):
+            self.check_timeout()
+            return self.sda if pin == "D4" else self.scl
         if pin == "D9":
             return self.spi.miso(self.spi_state["mosi"], self.spi_state["cs"])
         return self.out.get(pin, 1)
@@ -200,6 +237,7 @@ def install(world):
         def switch_to_input(self, pull=None):
             self.output = False
             if self.pin in ("D4", "D5"):
+                world.check_timeout()
                 world.internal = pull == Pull.UP
                 world.drive(self.pin, 1)  # released: the pull-up (if any) wins
                 world.resolve()
@@ -249,6 +287,7 @@ def install(world):
         return clock["ns"]
 
     fast.monotonic_ns = monotonic_ns
+    world.now = lambda: clock["ns"]
     fast.monotonic = lambda: monotonic_ns() / 1e9
     fast.sleep = lambda s: None
 

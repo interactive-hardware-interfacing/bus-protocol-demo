@@ -30,7 +30,7 @@ Things to try are on the page (*What to look for*) and on the About tab.
 ## Hardware
 
 One XIAO ESP32-C3 and jumper wires: D6→D7 for UART, D10→D9 for SPI. Optionally a 3.3 V I²C
-sensor on D4/D5 with 4.7 kΩ pull-ups (a TMP102 at 0x48 matches the simulator) and a W25Q-series
+sensor on D4/D5 with 4.7 kΩ pull-ups (a TMP102 at 0x48 matches the simulator, including its 30 ms bus timeout: keep I²C at 150 ticks/s or faster) and a W25Q-series
 SPI flash on D8/D9/D10/D3. See [`wiring/wiring.md`](wiring/wiring.md).
 
 ## Putting the firmware on the board

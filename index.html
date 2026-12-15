@@ -7,7 +7,7 @@
 <meta name="description" content="UART, I²C and SPI in slow motion: a XIAO ESP32-C3 bit-bangs each bus on real pins and the page draws and decodes every bit, over Web Serial. A simulator runs without hardware.">
 <link rel="stylesheet" href="fonts/fonts.css">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="css/style.css?v=0.1.0">
+<link rel="stylesheet" href="css/style.css?v=0.2.0">
 </head>
 <body>
 <div class="wrap">
@@ -34,7 +34,7 @@
   <button id="connect" class="primary">Connect board</button>
   <button id="sim">Try without hardware</button>
   <button id="disconnect">Disconnect</button>
-  <span id="status">Not connected</span>
+  <span id="status" role="status" aria-live="polite">Not connected</span>
   <button id="presenter" class="small" aria-pressed="false" title="Big and quiet, for the projector (P / Esc)">Presenter</button>
 </div>
 
@@ -51,6 +51,7 @@
   <label class="inline" for="rate">Speed</label>
   <input id="rate" type="range" min="20" max="1000" step="10" value="200" aria-describedby="rateOut">
   <span id="rateOut" class="mono rateout">50 bits/s</span>
+  <span id="rateWarn" class="ratewarn" hidden>Slow enough for a real TMP102 to give up: it resets its bus if SCL stays low 30 ms (the simulator does the same). Keep I²C at 150 ticks/s or faster.</span>
 </div>
 
 <div class="grid2 sendgrid">
@@ -112,12 +113,12 @@
         <label for="sData">Bytes</label>
         <input id="sData" value="9f 00 00 00" autocomplete="off" spellcheck="false">
       </div>
-      <p class="hint">0x9f asks a flash chip for its JEDEC ID; the three 00 bytes are clocks for its answer. SPI is full duplex: a byte comes back for every byte sent.</p>
+      <p class="hint">0x9f asks a flash chip for its JEDEC ID; the three 00 bytes are clocks for its answer. SPI is full duplex: a byte comes back for every byte sent. The answer starts with ef (Winbond); the next two bytes give the type and size, so a real chip may differ from the simulator’s ef 40 18 (a 128 Mbit W25Q128): ef 40 16 is a W25Q32, ef 40 17 a W25Q64.</p>
     </div>
 
     <div class="formrow sendrow">
       <button id="send" class="primary" type="button" disabled>Send</button>
-      <span id="sendStatus" class="hint"></span>
+      <span id="sendStatus" class="hint" role="status" aria-live="polite"></span>
     </div>
   </div>
 
@@ -150,6 +151,7 @@
         <select id="wSpi"><option value="flash" selected>a flash chip (modes 0 and 3)</option><option value="loopback">a jumper from MOSI</option><option value="none">nothing</option></select>
       </div>
       <label class="inline"><input type="checkbox" id="wGlitch"> a glitch on the data line</label>
+      <p class="hint" id="wGlitchHint"></p>
     </div>
   </div>
 </div>
@@ -161,7 +163,7 @@
     <label class="inline zoom" for="zoom">zoom</label>
     <input id="zoom" type="range" min="1" max="16" step="0.5" value="4">
   </div>
-  <div id="scroller" class="scroller"><canvas id="diagram" height="240"></canvas></div>
+  <div id="scroller" class="scroller"><canvas id="diagram" height="240" role="img" aria-label="Timing diagram: nothing captured yet. The decoded fields are listed in the table below."></canvas></div>
   <p class="hint" id="diagHint">Send something to see it on the wires. Each bit takes four ticks of the board’s clock.</p>
 </div>
 
@@ -261,9 +263,9 @@
   <ul>
     <li>A Seeed XIAO ESP32-C3 and a USB-C data cable.</li>
     <li>Jumper wires. For a first session, two jumpers are enough: D6 to D7 (UART) and D10 to D9 (SPI).</li>
-    <li>Any 3.3 V I²C breakout: a TMP102 at 0x48 matches the simulator; any other works with <b>Scan the bus</b> and its own address.</li>
+    <li>Any 3.3 V I²C breakout: a TMP102 at 0x48 matches the simulator (its registers, and its 30 ms bus timeout); any other works with <b>Scan the bus</b> and its own address.</li>
     <li>Two 4.7 kΩ resistors for the I²C pull-ups (many breakouts already have them).</li>
-    <li>Optional: a 3.3 V SPI flash breakout (W25Q-series) to read a real JEDEC ID; LEDs with 1 kΩ resistors on the lines, to watch the bits go by (not to GND on D9, the boot pin, and on SDA/SCL only with the 4.7 kΩ pull-ups: see the wiring notes).</li>
+    <li>Optional: a 3.3 V SPI flash breakout (W25Q-series) to read a real JEDEC ID (ef 40 18 for a W25Q128; smaller chips end in 16 or 17); LEDs with 1 kΩ resistors on the lines, to watch the bits go by (not to GND on D9, the boot pin, and on SDA/SCL only with the 4.7 kΩ pull-ups: see the wiring notes).</li>
   </ul>
 
   <h3>Things that bite</h3>
@@ -340,7 +342,7 @@
   <p><strong>Known quirks:</strong></p>
   <ul>
     <li>Real buses run at 9600 baud to tens of MHz. This one is deliberately slow; the <em>at real speed</em> tile says how long the same transfer would really take.</li>
-    <li>Bit-banged I²C at 50 bits a second is far below the 10 kHz minimum of SMBus parts. Plain I²C parts don’t mind; an SMBus part may time out.</li>
+    <li>Bit-banged I²C at 50 bits a second is far below what most sensors are specified for. Many SMBus-style parts, the TMP102 included, reset their bus if SCL stays low about 30 ms: at the default 200 ticks a second SCL is low at most 15 ms, but at 100 ticks a second or less the sensor stops answering. The simulator models that timeout, and the page warns when the speed is too slow for it.</li>
     <li><b>Scan the bus</b> is the one full-speed operation: it uses the chip’s I²C hardware for a moment.</li>
   </ul>
 
@@ -359,7 +361,7 @@
 </section>
 
 <footer>
-  Bus Protocols v0.1.0 · Part of
+  Bus Protocols v0.2.0 · Part of
   <a href="https://interactive-hardware-interfacing.github.io/">Interactive Hardware Interfacing</a>.
   Works in Chrome and Edge via Web Serial.
   <a href="https://github.com/interactive-hardware-interfacing/bus-protocol-demo/blob/main/LICENSE">GPL-2.0</a>, except <code>flasher/</code>;
@@ -368,6 +370,6 @@
 </footer>
 
 </div>
-<script type="module" src="js/app.js?v=0.1.0"></script>
+<script type="module" src="js/app.js?v=0.2.0"></script>
 </body>
 </html>

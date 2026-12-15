@@ -28,7 +28,7 @@
   --line-strong: #36425a;
   --text:        #e8ebf0;
   --muted:       #9aa3b2;
-  --faint:       #6b7483;
+  --faint:       #7e8796; /* 4.6:1 or better on every background here (WCAG AA for small text) */
 
   --cyan:    #22d3ee;
   --magenta: #f472b6;
@@ -221,7 +221,8 @@ body.presenter button.small { font-size: 16px; }
 .segbtn + .segbtn { border-left: 1px solid var(--line-strong); }
 .segbtn[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); }
 .segbtn:hover:not(:disabled) { transform: none; }
-.segbtn[aria-pressed="true"]:disabled { opacity: 1; } /* locked while a capture arrives: keep the current bus legible */
+.segbtn[aria-pressed="true"]:disabled { opacity: 1; }
+.ratewarn { color: var(--yellow); font-size: 13px; max-width: 34em; } /* locked while a capture arrives: keep the current bus legible */
 #rate { width: 180px; }
 .rateout { color: var(--yellow); font-size: 14px; min-width: 7em; }
 
